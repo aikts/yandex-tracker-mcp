@@ -3,8 +3,7 @@
 import json
 from typing import Annotated, Any
 
-from mcp.server import FastMCP
-from mcp.server.fastmcp import Context
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field
 
@@ -42,13 +41,13 @@ class DownloadedEntityAttachment(BaseModel):
 
 def _json_tool_result(data: dict[str, Any]) -> CallToolResult:
     return CallToolResult(
-        structuredContent=data,
+        structured_content=data,
         content=[TextContent(type="text", text=json.dumps(data, ensure_ascii=False))],
     )
 
 
 def register_entity_attachment_read_tools(
-    settings: Settings, mcp: FastMCP[Any]
+    settings: Settings, mcp: MCPServer[AppContext]
 ) -> None:
     local_dir = (
         settings.tracker_attachments_dir
@@ -66,12 +65,12 @@ def register_entity_attachment_read_tools(
             + " Omit attachment_id for the list. Saving requires TRACKER_ATTACHMENT_DOWNLOAD_ENABLED and writable stdio."
         ),
         annotations=ToolAnnotations(
-            readOnlyHint=local_dir is None, destructiveHint=False
+            read_only_hint=local_dir is None, destructive_hint=False
         ),
         structured_output=False,
     )
     async def entity_get_attachments(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
         entity_type: EntityType,
         entity_id: EntityID,
         attachment_id: Annotated[
@@ -148,7 +147,7 @@ def register_entity_attachment_read_tools(
 
 
 def register_entity_attachment_write_tools(
-    settings: Settings, mcp: FastMCP[Any]
+    settings: Settings, mcp: MCPServer[AppContext]
 ) -> None:
     @mcp.tool(
         title="Delete Entity Attachment",
@@ -156,10 +155,10 @@ def register_entity_attachment_write_tools(
             "Delete one attachment (вложение) from a Yandex Tracker entity or one of its comments. "
             + ENTITY_TYPE_GUIDE
         ),
-        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True),
+        annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True),
     )
     async def entity_delete_attachment(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
         entity_type: EntityType,
         entity_id: EntityID,
         attachment_id: AttachmentID,
@@ -179,10 +178,10 @@ def register_entity_attachment_write_tools(
             + ENTITY_TYPE_GUIDE
             + " Requires TRACKER_ATTACHMENT_UPLOAD_ENABLED."
         ),
-        annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=False),
+        annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=False),
     )
     async def entity_add_attachment_local(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
         entity_type: EntityType,
         entity_id: EntityID,
         file_path: LocalAttachmentPath,

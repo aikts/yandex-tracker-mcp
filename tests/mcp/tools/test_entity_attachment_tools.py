@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from mcp.client.session import ClientSession
+from mcp import Client
 from mcp.types import TextContent
 
 from mcp_tracker.mcp.context import AppContext
@@ -25,7 +25,7 @@ KINDS = ["goal", "project", "portfolio"]
 
 @pytest.mark.parametrize("kind", KINDS)
 async def test_entity_attachment_local_round_trip(
-    client_session: ClientSession,
+    client_session: Client,
     mock_entities_protocol: AsyncMock,
     upload_root: Path,
     kind: EntityType,
@@ -88,27 +88,27 @@ async def test_entity_attachment_local_round_trip(
             "notify": False,
         },
     )
-    assert not added.isError
+    assert not added.is_error
     (added_file,) = get_tool_result_content(added)
     assert added_file["id"] == "17"
 
     listed = await client_session.call_tool(
         "entity_get_attachments", {"entity_type": kind, "entity_id": "42"}
     )
-    assert not listed.isError
+    assert not listed.is_error
     (listed_file,) = get_tool_result_content(listed)
     assert listed_file["id"] == "17"
 
     args = {"entity_type": kind, "entity_id": "42", "attachment_id": "17"}
     inline = await client_session.call_tool("entity_get_attachments", args)
-    assert not inline.isError and inline.structuredContent is None
+    assert not inline.is_error and inline.structured_content is None
     assert isinstance(inline.content[1], TextContent)
     assert inline.content[1].text == "fixture"
 
     saved = await client_session.call_tool(
         "entity_get_attachments", {**args, "save_to_disk": True}
     )
-    assert not saved.isError
+    assert not saved.is_error
     file_path = Path(get_tool_result_content(saved)["file_path"])
     assert not file_path.is_absolute()
     assert (upload_root / file_path).read_bytes() == data
@@ -116,7 +116,7 @@ async def test_entity_attachment_local_round_trip(
 
 @pytest.mark.parametrize("kind", KINDS)
 async def test_temporary_entity_file_can_be_attached_to_a_comment(
-    client_session: ClientSession,
+    client_session: Client,
     mock_entities_protocol: AsyncMock,
     mock_attachments_protocol: AsyncMock,
     upload_root: Path,
@@ -133,7 +133,7 @@ async def test_temporary_entity_file_can_be_attached_to_a_comment(
         "attachment_add_temporary_local",
         {"file_path": "fixture.txt"},
     )
-    assert not staged.isError
+    assert not staged.is_error
     assert (
         mock_attachments_protocol.upload_temporary_attachment.call_args.kwargs[
             "filename"
@@ -148,7 +148,7 @@ async def test_temporary_entity_file_can_be_attached_to_a_comment(
             "attachment_ids": [get_tool_result_content(staged)["id"]],
         },
     )
-    assert not result.isError
+    assert not result.is_error
     assert write.call_args.kwargs["attachment_ids"] == ["4159"]
 
 
@@ -174,21 +174,21 @@ async def test_entity_get_attachments_checks_disk_permission_before_opening_stre
             tool for tool in tools.tools if tool.name == "entity_get_attachments"
         )
         assert retrieval.annotations is not None
-        assert retrieval.annotations.readOnlyHint is True
+        assert retrieval.annotations.read_only_hint is True
 
         args = {"entity_type": "goal", "entity_id": "42"}
         listed = await session.call_tool("entity_get_attachments", args)
-        assert not listed.isError
+        assert not listed.is_error
         blocked = await session.call_tool(
             "entity_get_attachments",
             {**args, "attachment_id": "17", "save_to_disk": True},
         )
-        assert blocked.isError
+        assert blocked.is_error
         mock_entities_protocol.entity_open_attachment.assert_not_called()
 
 
 async def test_entity_tool_requires_known_type_and_id_for_disk_saving(
-    client_session: ClientSession, mock_entities_protocol: AsyncMock
+    client_session: Client, mock_entities_protocol: AsyncMock
 ) -> None:
     bad_type = await client_session.call_tool(
         "entity_get_attachments", {"entity_type": "issue", "entity_id": "42"}
@@ -197,7 +197,7 @@ async def test_entity_tool_requires_known_type_and_id_for_disk_saving(
         "entity_get_attachments",
         {"entity_type": "goal", "entity_id": "42", "save_to_disk": True},
     )
-    assert bad_type.isError and missing_id.isError
+    assert bad_type.is_error and missing_id.is_error
     mock_entities_protocol.entity_get_attachments.assert_not_called()
     mock_entities_protocol.entity_open_attachment.assert_not_called()
 
@@ -211,7 +211,7 @@ async def test_entity_tool_requires_known_type_and_id_for_disk_saving(
     ],
 )
 async def test_entity_attachment_tool_describes_each_entity_type(
-    client_session: ClientSession, tool_name: str
+    client_session: Client, tool_name: str
 ) -> None:
     tools = await client_session.list_tools()
     tool = next(tool for tool in tools.tools if tool.name == tool_name)
@@ -219,18 +219,18 @@ async def test_entity_attachment_tool_describes_each_entity_type(
     assert "project (проект)" in tool.description
     assert "portfolio (портфель)" in tool.description
     assert "goal (цель)" in tool.description
-    assert set(tool.inputSchema["properties"]["entity_type"]["enum"]) == set(KINDS)
+    assert set(tool.input_schema["properties"]["entity_type"]["enum"]) == set(KINDS)
 
 
 @pytest.mark.parametrize("kind", KINDS)
 async def test_delete_entity_attachment(
-    client_session: ClientSession, mock_entities_protocol: AsyncMock, kind: EntityType
+    client_session: Client, mock_entities_protocol: AsyncMock, kind: EntityType
 ) -> None:
     result = await client_session.call_tool(
         "entity_delete_attachment",
         {"entity_type": kind, "entity_id": "42", "attachment_id": "17"},
     )
-    assert not result.isError
+    assert not result.is_error
     mock_entities_protocol.entity_delete_attachment.assert_awaited_once_with(
         kind, "42", "17", auth=YandexAuth()
     )

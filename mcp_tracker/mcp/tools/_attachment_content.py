@@ -6,7 +6,6 @@ import re
 from contextlib import AbstractAsyncContextManager
 
 from mcp.types import BlobResourceContents, EmbeddedResource, ImageContent, TextContent
-from pydantic import AnyUrl
 
 from mcp_tracker.tracker.proto.types.attachments import AttachmentDownload
 
@@ -62,7 +61,7 @@ async def read_attachment_content(
         blocks.append(
             ImageContent(
                 type="image",
-                mimeType=mime_type,
+                mime_type=mime_type,
                 data=base64.b64encode(data).decode("ascii"),
             )
         )
@@ -91,8 +90,8 @@ async def read_attachment_content(
         EmbeddedResource(
             type="resource",
             resource=BlobResourceContents(
-                uri=AnyUrl(resource_uri),
-                mimeType=mime_type,
+                uri=resource_uri,
+                mime_type=mime_type,
                 blob=base64.b64encode(data).decode("ascii"),
             ),
         )
