@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
+- **Move confirmation** — `issue_move` can ask for confirmation over stateless HTTP on MCP 2026-07-28 ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
 - **Streamable HTTP** — reuse the Tracker client and its connection pool across requests ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
 
 ### Internal
