@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Bug Fixes
+
+- **`issue_create` and `issue_update` took no `deadline`**, and an argument the tool does not declare is dropped without an error, so the issue came back without one; both now accept it as a date
+
 ## [0.10.0] - 2026-09-06
 
 ### Features

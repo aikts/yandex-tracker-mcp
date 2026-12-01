@@ -1,3 +1,4 @@
+import datetime
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -266,6 +267,23 @@ class TestIssueCreate:
         assert call_kwargs["components"] == [IssueComponentRef(id=694)]
         assert call_kwargs["tags"] == ["tag1"]
 
+    async def test_passes_deadline_as_date(
+        self,
+        client_session: ClientSession,
+        mock_issues_protocol: AsyncMock,
+        sample_issue: Issue,
+    ) -> None:
+        mock_issues_protocol.issue_create.return_value = sample_issue
+
+        result = await client_session.call_tool(
+            "issue_create",
+            {"queue": "TEST", "summary": "New test issue", "deadline": "2026-12-05"},
+        )
+
+        assert not result.isError
+        call_kwargs = mock_issues_protocol.issue_create.call_args.kwargs
+        assert call_kwargs["deadline"] == datetime.date(2026, 12, 5)
+
     async def test_rejects_ambiguous_component_reference(
         self,
         client_session: ClientSession,
@@ -380,6 +398,23 @@ class TestIssueUpdate:
         content = get_tool_result_content(result)
         assert isinstance(content, dict)
         assert content["key"] == sample_issue.key
+
+    async def test_passes_deadline_as_date(
+        self,
+        client_session: ClientSession,
+        mock_issues_protocol: AsyncMock,
+        sample_issue: Issue,
+    ) -> None:
+        mock_issues_protocol.issue_update.return_value = sample_issue
+
+        result = await client_session.call_tool(
+            "issue_update",
+            {"issue_id": "TEST-123", "deadline": "2026-12-05"},
+        )
+
+        assert not result.isError
+        call_kwargs = mock_issues_protocol.issue_update.call_args.kwargs
+        assert call_kwargs["deadline"] == datetime.date(2026, 12, 5)
 
     async def test_with_version_for_optimistic_locking(
         self,

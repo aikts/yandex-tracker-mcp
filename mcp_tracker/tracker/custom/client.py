@@ -1253,6 +1253,7 @@ class TrackerClient(
         followers: list[IssueFollowerRef] | None = None,
         components: list[IssueComponentRef] | None = None,
         tags: list[str] | None = None,
+        deadline: datetime.date | None = None,
         project: IssueProjectRef | None = None,
         auth: YandexAuth | None = None,
         fields: dict[str, Any] | None = None,
@@ -1282,6 +1283,8 @@ class TrackerClient(
             body["components"] = [c.to_api_value() for c in components]
         if tags is not None:
             body["tags"] = tags
+        if deadline is not None:
+            body["deadline"] = deadline.isoformat()
         if project is not None:
             body["project"] = _ref_body(project)
 
@@ -1448,6 +1451,7 @@ class TrackerClient(
         attachment_ids: list[str] | None = None,
         description_attachment_ids: list[str] | None = None,
         tags: list[str] | None = None,
+        deadline: datetime.date | None = None,
         version: int | None = None,
         auth: YandexAuth | None = None,
         fields: dict[str, Any] | None = None,
@@ -1482,6 +1486,8 @@ class TrackerClient(
             body["descriptionAttachmentIds"] = description_attachment_ids
         if tags is not None:
             body["tags"] = tags
+        if deadline is not None:
+            body["deadline"] = deadline.isoformat()
 
         # Applied last on purpose: an entry here overrides the dedicated
         # parameter of the same name, and an explicit null clears the field.
