@@ -21,6 +21,7 @@ from mcp_tracker.mcp.params import (
     IssueChecklistItemTextParam,
     IssueComponentsParam,
     IssueComponentsUpdateParam,
+    IssueDeadlineParam,
     IssueFollowersParam,
     IssueFollowersUpdateParam,
     IssueID,
@@ -223,6 +224,7 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         followers: IssueFollowersParam = None,
         components: IssueComponentsParam = None,
         tags: IssueTagsParam = None,
+        deadline: IssueDeadlineParam = None,
         project: IssueProjectParam = None,
         fields: Annotated[
             dict[str, Any] | None,
@@ -253,6 +255,7 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             followers=followers,
             components=components,
             tags=tags,
+            deadline=deadline,
             project=project,
             auth=get_yandex_auth(ctx),
             fields=fields,
@@ -305,6 +308,7 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         components: IssueComponentsUpdateParam = None,
         project: IssueProjectParam = None,
         tags: IssueTagsParam = None,
+        deadline: IssueDeadlineParam = None,
         version: Annotated[
             int | None,
             Field(
@@ -348,6 +352,7 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             components=components,
             project=project,
             tags=tags,
+            deadline=deadline,
             version=version,
             auth=get_yandex_auth(ctx),
             fields=fields,

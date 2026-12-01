@@ -1,3 +1,4 @@
+import datetime
 from typing import Any
 
 import pytest
@@ -328,6 +329,24 @@ class TestIssueUpdate:
 
         capture.assert_called_once()
         capture.last_request.assert_params({"version": 1})
+
+    async def test_success_update_deadline(
+        self, tracker_client: TrackerClient, updated_issue_data: dict[str, Any]
+    ) -> None:
+        capture = RequestCapture(payload=updated_issue_data)
+
+        with aioresponses() as m:
+            m.patch(
+                "https://api.tracker.yandex.net/v3/issues/TEST-123",
+                callback=capture.callback,
+            )
+
+            await tracker_client.issue_update(
+                "TEST-123", deadline=datetime.date(2026, 12, 5)
+            )
+
+        capture.assert_called_once()
+        capture.last_request.assert_json_body({"deadline": "2026-12-05"})
 
     async def test_success_with_kwargs(
         self, tracker_client: TrackerClient, updated_issue_data: dict[str, Any]

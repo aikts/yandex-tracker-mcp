@@ -1,3 +1,4 @@
+import datetime
 from typing import Any
 
 import pytest
@@ -151,6 +152,27 @@ class TestIssueCreate:
                 "sprint": ["sprint1", "sprint2"],
             }
         )
+
+    async def test_with_deadline(
+        self, tracker_client: TrackerClient, created_issue_data: dict[str, Any]
+    ) -> None:
+        capture = RequestCapture(payload=created_issue_data)
+
+        with aioresponses() as m:
+            m.post(
+                "https://api.tracker.yandex.net/v3/issues",
+                callback=capture.callback,
+            )
+
+            await tracker_client.issue_create(
+                queue="TEST",
+                summary="New issue summary",
+                deadline=datetime.date(2026, 12, 5),
+            )
+
+        capture.assert_called_once()
+        body = capture.last_request.get_json_body()
+        assert body["deadline"] == "2026-12-05"
 
     async def test_with_auth(
         self,

@@ -139,6 +139,11 @@ IssueTagsParam = Annotated[
     Field(description="Issue tags as array of strings."),
 ]
 
+IssueDeadlineParam = Annotated[
+    datetime.date | None,
+    Field(description="Issue deadline as a date (YYYY-MM-DD)."),
+]
+
 _FOLLOWERS_DESCRIPTION = (
     "Issue followers/watchers. Array of objects, each with an 'id' field "
     "holding the user ID (uid) or login."
