@@ -1,10 +1,12 @@
 import datetime
-from collections.abc import Sequence
+from collections.abc import AsyncIterable, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Any
 
 from aiocache import cached
 
+from mcp_tracker.tracker.proto.attachments import AttachmentsProtocolWrap
 from mcp_tracker.tracker.proto.boards import BoardsProtocolWrap
 from mcp_tracker.tracker.proto.common import YandexAuth
 from mcp_tracker.tracker.proto.components import ComponentsProtocolWrap
@@ -13,9 +15,11 @@ from mcp_tracker.tracker.proto.fields import GlobalDataProtocolWrap
 from mcp_tracker.tracker.proto.issues import IssueProtocolWrap
 from mcp_tracker.tracker.proto.queues import QueuesProtocolWrap
 from mcp_tracker.tracker.proto.templates import TemplatesProtocolWrap
+from mcp_tracker.tracker.proto.types.attachments import Attachment, AttachmentDownload
 from mcp_tracker.tracker.proto.types.boards import Board, BoardColumnDetail, Sprint
 from mcp_tracker.tracker.proto.types.components import Component
 from mcp_tracker.tracker.proto.types.entities import (
+    EntityType,
     GoalEntity,
     GoalSearchResult,
     GoalStatus,
@@ -70,6 +74,7 @@ from mcp_tracker.tracker.proto.users import UsersProtocolWrap
 
 @dataclass
 class CacheCollection:
+    attachments: type[AttachmentsProtocolWrap]
     queues: type[QueuesProtocolWrap]
     issues: type[IssueProtocolWrap]
     global_data: type[GlobalDataProtocolWrap]
@@ -188,7 +193,7 @@ def make_cached_protocols(
         ) -> None:
             return await self._original.issue_delete_link(issue_id, link_id, auth=auth)
 
-        @cached(**cache_config)
+        # Read current comments and attachment references immediately after edits.
         async def issue_get_comments(
             self,
             issue_id: str,
@@ -206,6 +211,7 @@ def make_cached_protocols(
             issue_id: str,
             *,
             text: str,
+            attachment_ids: list[str] | None = None,
             summonees: list[str] | None = None,
             maillist_summonees: list[str] | None = None,
             markup_type: str | None = None,
@@ -215,6 +221,7 @@ def make_cached_protocols(
             return await self._original.issue_add_comment(
                 issue_id,
                 text=text,
+                attachment_ids=attachment_ids,
                 summonees=summonees,
                 maillist_summonees=maillist_summonees,
                 markup_type=markup_type,
@@ -228,6 +235,7 @@ def make_cached_protocols(
             comment_id: int,
             *,
             text: str,
+            attachment_ids: list[str] | None = None,
             summonees: list[str] | None = None,
             maillist_summonees: list[str] | None = None,
             markup_type: str | None = None,
@@ -237,6 +245,7 @@ def make_cached_protocols(
                 issue_id,
                 comment_id,
                 text=text,
+                attachment_ids=attachment_ids,
                 summonees=summonees,
                 maillist_summonees=maillist_summonees,
                 markup_type=markup_type,
@@ -327,11 +336,51 @@ def make_cached_protocols(
                 auth=auth,
             )
 
-        @cached(**cache_config)
+        # Return the new attachment immediately after an upload.
         async def issue_get_attachments(
             self, issue_id: str, *, auth: YandexAuth | None = None
         ) -> list[IssueAttachment]:
             return await self._original.issue_get_attachments(issue_id, auth=auth)
+
+        def issue_open_attachment(
+            self,
+            issue_id: str,
+            attachment_id: str,
+            *,
+            max_bytes: int,
+            timeout: float | None = None,
+            auth: YandexAuth | None = None,
+        ) -> AbstractAsyncContextManager[AttachmentDownload]:
+            return self._original.issue_open_attachment(
+                issue_id,
+                attachment_id,
+                max_bytes=max_bytes,
+                timeout=timeout,
+                auth=auth,
+            )
+
+        async def issue_delete_attachment(
+            self,
+            issue_id: str,
+            attachment_id: str,
+            *,
+            auth: YandexAuth | None = None,
+        ) -> None:
+            await self._original.issue_delete_attachment(
+                issue_id, attachment_id, auth=auth
+            )
+
+        async def issue_add_attachment(
+            self,
+            issue_id: str,
+            *,
+            content: AsyncIterable[bytes],
+            filename: str,
+            auth: YandexAuth | None = None,
+        ) -> IssueAttachment:
+            return await self._original.issue_add_attachment(
+                issue_id, content=content, filename=filename, auth=auth
+            )
 
         @cached(**cache_config)
         async def issues_count(
@@ -414,6 +463,7 @@ def make_cached_protocols(
             deadline: datetime.date | None = None,
             project: IssueProjectRef | None = None,
             auth: YandexAuth | None = None,
+            attachment_ids: list[str] | None = None,
             fields: dict[str, Any] | None = None,
         ) -> Issue:
             return await self._original.issue_create(
@@ -432,6 +482,7 @@ def make_cached_protocols(
                 deadline=deadline,
                 project=project,
                 auth=auth,
+                attachment_ids=attachment_ids,
                 fields=fields,
             )
 
@@ -651,6 +702,67 @@ def make_cached_protocols(
             return await self._original.user_get_current(auth=auth)
 
     class CachingEntitiesProtocol(EntitiesProtocolWrap):
+        async def entity_get_attachments(
+            self,
+            entity_type: EntityType,
+            entity_id: str,
+            *,
+            auth: YandexAuth | None = None,
+        ) -> list[Attachment]:
+            return await self._original.entity_get_attachments(
+                entity_type, entity_id, auth=auth
+            )
+
+        def entity_open_attachment(
+            self,
+            entity_type: EntityType,
+            entity_id: str,
+            attachment_id: str,
+            *,
+            max_bytes: int,
+            timeout: float | None = None,
+            auth: YandexAuth | None = None,
+        ) -> AbstractAsyncContextManager[AttachmentDownload]:
+            return self._original.entity_open_attachment(
+                entity_type,
+                entity_id,
+                attachment_id,
+                max_bytes=max_bytes,
+                timeout=timeout,
+                auth=auth,
+            )
+
+        async def entity_delete_attachment(
+            self,
+            entity_type: EntityType,
+            entity_id: str,
+            attachment_id: str,
+            *,
+            auth: YandexAuth | None = None,
+        ) -> None:
+            await self._original.entity_delete_attachment(
+                entity_type, entity_id, attachment_id, auth=auth
+            )
+
+        async def entity_add_attachment(
+            self,
+            entity_type: EntityType,
+            entity_id: str,
+            *,
+            content: AsyncIterable[bytes],
+            filename: str,
+            notify: bool | None = None,
+            auth: YandexAuth | None = None,
+        ) -> list[Attachment]:
+            return await self._original.entity_add_attachment(
+                entity_type,
+                entity_id,
+                content=content,
+                filename=filename,
+                notify=notify,
+                auth=auth,
+            )
+
         @cached(**cache_config)
         async def project_get(
             self,
@@ -1046,6 +1158,7 @@ def make_cached_protocols(
             entity_id: str,
             *,
             text: str,
+            attachment_ids: list[str] | None = None,
             summonees: list[str] | None = None,
             maillist_summonees: list[str] | None = None,
             auth: YandexAuth | None = None,
@@ -1053,6 +1166,7 @@ def make_cached_protocols(
             return await self._original.project_add_comment(
                 entity_id,
                 text=text,
+                attachment_ids=attachment_ids,
                 summonees=summonees,
                 maillist_summonees=maillist_summonees,
                 auth=auth,
@@ -1064,6 +1178,7 @@ def make_cached_protocols(
             comment_id: int,
             *,
             text: str,
+            attachment_ids: list[str] | None = None,
             summonees: list[str] | None = None,
             maillist_summonees: list[str] | None = None,
             auth: YandexAuth | None = None,
@@ -1072,6 +1187,7 @@ def make_cached_protocols(
                 entity_id,
                 comment_id,
                 text=text,
+                attachment_ids=attachment_ids,
                 summonees=summonees,
                 maillist_summonees=maillist_summonees,
                 auth=auth,
@@ -1105,6 +1221,7 @@ def make_cached_protocols(
             entity_id: str,
             *,
             text: str,
+            attachment_ids: list[str] | None = None,
             summonees: list[str] | None = None,
             maillist_summonees: list[str] | None = None,
             auth: YandexAuth | None = None,
@@ -1112,6 +1229,7 @@ def make_cached_protocols(
             return await self._original.portfolio_add_comment(
                 entity_id,
                 text=text,
+                attachment_ids=attachment_ids,
                 summonees=summonees,
                 maillist_summonees=maillist_summonees,
                 auth=auth,
@@ -1123,6 +1241,7 @@ def make_cached_protocols(
             comment_id: int,
             *,
             text: str,
+            attachment_ids: list[str] | None = None,
             summonees: list[str] | None = None,
             maillist_summonees: list[str] | None = None,
             auth: YandexAuth | None = None,
@@ -1131,6 +1250,7 @@ def make_cached_protocols(
                 entity_id,
                 comment_id,
                 text=text,
+                attachment_ids=attachment_ids,
                 summonees=summonees,
                 maillist_summonees=maillist_summonees,
                 auth=auth,
@@ -1164,6 +1284,7 @@ def make_cached_protocols(
             entity_id: str,
             *,
             text: str,
+            attachment_ids: list[str] | None = None,
             summonees: list[str] | None = None,
             maillist_summonees: list[str] | None = None,
             auth: YandexAuth | None = None,
@@ -1171,6 +1292,7 @@ def make_cached_protocols(
             return await self._original.goal_add_comment(
                 entity_id,
                 text=text,
+                attachment_ids=attachment_ids,
                 summonees=summonees,
                 maillist_summonees=maillist_summonees,
                 auth=auth,
@@ -1182,6 +1304,7 @@ def make_cached_protocols(
             comment_id: int,
             *,
             text: str,
+            attachment_ids: list[str] | None = None,
             summonees: list[str] | None = None,
             maillist_summonees: list[str] | None = None,
             auth: YandexAuth | None = None,
@@ -1190,6 +1313,7 @@ def make_cached_protocols(
                 entity_id,
                 comment_id,
                 text=text,
+                attachment_ids=attachment_ids,
                 summonees=summonees,
                 maillist_summonees=maillist_summonees,
                 auth=auth,
@@ -1502,6 +1626,7 @@ def make_cached_protocols(
             return await self._original.component_delete(component_id, auth=auth)
 
     return CacheCollection(
+        attachments=AttachmentsProtocolWrap,
         queues=CachingQueuesProtocol,
         issues=CachingIssuesProtocol,
         global_data=CachingGlobalDataProtocol,

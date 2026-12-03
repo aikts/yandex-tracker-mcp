@@ -1,8 +1,12 @@
 """Access control helpers for MCP tools."""
 
+import re
+
 from mcp_tracker.mcp.errors import TrackerError
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.custom.errors import ComponentNotFound, IssueNotFound
+from mcp_tracker.tracker.proto.common import YandexAuth
+from mcp_tracker.tracker.proto.queues import QueuesProtocol
 from mcp_tracker.tracker.proto.types.components import Component
 
 
@@ -62,6 +66,35 @@ def check_queue_access(
         queue_id,
         not_found=TrackerError(f"Queue `{queue_id}` not found or not allowed."),
         write=write,
+    )
+
+
+async def checked_create_queue(
+    settings: Settings, reference: object, queues: QueuesProtocol, auth: YandexAuth
+) -> str:
+    """Resolve the effective destination under queue restrictions and return the key to send."""
+    if isinstance(reference, dict):
+        reference = reference.get("id", reference.get("key"))
+    if isinstance(reference, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", reference):
+        check_queue_access(settings, reference, write=True)
+        return reference
+
+    if type(reference) is int or (
+        isinstance(reference, str) and re.fullmatch(r"[0-9]+", reference)
+    ):
+        queue_id = str(reference)
+        queue = await queues.queue_get(queue_id, auth=auth)
+        if queue.key:
+            _check_scoped_queue(
+                settings,
+                queue.key,
+                not_found=TrackerError(f"Queue `{queue_id}` not found or not allowed."),
+                write=True,
+            )
+            return queue.key
+
+    raise TrackerError(
+        "Pass a queue key or numeric queue ID when queue restrictions are enabled."
     )
 
 

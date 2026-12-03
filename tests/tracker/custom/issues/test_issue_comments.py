@@ -15,7 +15,15 @@ class TestIssueGetComments:
         self, tracker_client: TrackerClient, sample_comment_data: dict[str, Any]
     ) -> None:
         with aioresponses() as m:
-            m.get(f"{COMMENTS_URL}?perPage=50", payload=[sample_comment_data])
+            m.get(
+                f"{COMMENTS_URL}?perPage=50&expand=attachments",
+                payload=[
+                    {
+                        **sample_comment_data,
+                        "attachments": [{"id": "17", "display": "report.png"}],
+                    }
+                ],
+            )
 
             result = await tracker_client.issue_get_comments("TEST-123")
 
@@ -24,12 +32,17 @@ class TestIssueGetComments:
             assert len(result.comments) == 1
             assert isinstance(result.comments[0], IssueComment)
             assert result.comments[0].text == "This is a test comment"
+            assert result.comments[0].attachments is not None
+            assert result.comments[0].attachments[0].id == "17"
 
     async def test_passes_per_page_and_cursor(
         self, tracker_client: TrackerClient, sample_comment_data: dict[str, Any]
     ) -> None:
         with aioresponses() as m:
-            m.get(f"{COMMENTS_URL}?perPage=10&id=42", payload=[sample_comment_data])
+            m.get(
+                f"{COMMENTS_URL}?perPage=10&expand=attachments&id=42",
+                payload=[sample_comment_data],
+            )
 
             result = await tracker_client.issue_get_comments(
                 "TEST-123", per_page=10, cursor="42"
@@ -42,7 +55,7 @@ class TestIssueGetComments:
     ) -> None:
         with aioresponses() as m:
             m.get(
-                f"{COMMENTS_URL}?perPage=50",
+                f"{COMMENTS_URL}?perPage=50&expand=attachments",
                 payload=[sample_comment_data],
                 headers={"Link": f'<{COMMENTS_URL}?id=100&perPage=50>; rel="next"'},
             )
@@ -54,7 +67,7 @@ class TestIssueGetComments:
     async def test_not_found(self, tracker_client: TrackerClient) -> None:
         with aioresponses() as m:
             m.get(
-                "https://api.tracker.yandex.net/v3/issues/NOTFOUND-123/comments?perPage=50",
+                "https://api.tracker.yandex.net/v3/issues/NOTFOUND-123/comments?perPage=50&expand=attachments",
                 status=404,
             )
 

@@ -1,6 +1,7 @@
 """Issue write MCP tools (conditionally registered based on read-only mode)."""
 
 import datetime
+from pathlib import Path
 from typing import Annotated, Any
 
 from mcp.server import FastMCP
@@ -11,6 +12,7 @@ from pydantic import BaseModel, Field, create_model
 from mcp_tracker.mcp.context import AppContext
 from mcp_tracker.mcp.errors import TrackerError
 from mcp_tracker.mcp.params import (
+    AttachmentID,
     IssueChecklistItemAssigneeParam,
     IssueChecklistItemCheckedParam,
     IssueChecklistItemClearAssigneeParam,
@@ -29,11 +31,26 @@ from mcp_tracker.mcp.params import (
     IssueProjectParam,
     IssueSprintParam,
     IssueTagsParam,
+    LocalAttachmentFilename,
+    LocalAttachmentPath,
     MarkupTypeParam,
+    TemporaryAttachmentIDs,
 )
-from mcp_tracker.mcp.tools._access import check_issue_access, check_queue_access
+from mcp_tracker.mcp.tools._access import (
+    check_issue_access,
+    check_queue_access,
+    checked_create_queue,
+    queue_checks_needed,
+)
+from mcp_tracker.mcp.tools._attachment_file import (
+    open_attachment,
+    save_attachment,
+)
 from mcp_tracker.mcp.utils import get_yandex_auth
 from mcp_tracker.settings import Settings
+from mcp_tracker.tracker.custom.issue_attachment_paths import (
+    validate_attachment_issue_key,
+)
 from mcp_tracker.tracker.proto.types.inputs import (
     IssuePriorityRef,
     IssueTypeRef,
@@ -41,6 +58,7 @@ from mcp_tracker.tracker.proto.types.inputs import (
 from mcp_tracker.tracker.proto.types.issues import (
     ChecklistItem,
     Issue,
+    IssueAttachment,
     IssueComment,
     IssueLink,
     IssueLinkRelationship,
@@ -94,6 +112,11 @@ def _build_move_options_schema(
             ),
         ),
     )
+
+
+def _check_attachment_write_access(settings: Settings, issue_id: str) -> None:
+    validate_attachment_issue_key(issue_id)
+    check_issue_access(settings, issue_id, write=True)
 
 
 def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
@@ -226,6 +249,7 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         tags: IssueTagsParam = None,
         deadline: IssueDeadlineParam = None,
         project: IssueProjectParam = None,
+        attachment_ids: TemporaryAttachmentIDs = None,
         fields: Annotated[
             dict[str, Any] | None,
             Field(
@@ -241,8 +265,14 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             ),
         ] = None,
     ) -> Issue:
-        check_queue_access(settings, queue, write=True)
-        return await ctx.request_context.lifespan_context.issues.issue_create(
+        app = ctx.request_context.lifespan_context
+        auth = get_yandex_auth(ctx)
+        if queue_checks_needed(settings, write=True):
+            # Remove the override once consumed so the checked key is also the wire value.
+            fields = fields.copy() if fields is not None else None
+            reference = fields.pop("queue", queue) if fields is not None else queue
+            queue = await checked_create_queue(settings, reference, app.queues, auth)
+        return await app.issues.issue_create(
             queue=queue,
             summary=summary,
             type=type,
@@ -257,7 +287,8 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             tags=tags,
             deadline=deadline,
             project=project,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
+            attachment_ids=attachment_ids,
             fields=fields,
         )
 
@@ -499,12 +530,14 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
                 description="Whether to add the comment author to issue followers. Default: true."
             ),
         ] = True,
+        attachment_ids: TemporaryAttachmentIDs = None,
     ) -> IssueComment:
         check_issue_access(settings, issue_id, write=True)
 
         return await ctx.request_context.lifespan_context.issues.issue_add_comment(
             issue_id,
             text=text,
+            attachment_ids=attachment_ids,
             summonees=summonees,
             maillist_summonees=maillist_summonees,
             markup_type=markup_type,
@@ -550,6 +583,7 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
                 description="Optional markup type for comment text. Use 'md' for YFM (markdown)."
             ),
         ] = None,
+        attachment_ids: TemporaryAttachmentIDs = None,
     ) -> IssueComment:
         check_issue_access(settings, issue_id, write=True)
 
@@ -557,6 +591,7 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             issue_id,
             comment_id,
             text=text,
+            attachment_ids=attachment_ids,
             summonees=summonees,
             maillist_summonees=maillist_summonees,
             markup_type=markup_type,
@@ -643,6 +678,22 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             move_all_fields=move_all_fields,
             initial_status=initial_status,
             auth=get_yandex_auth(ctx),
+        )
+
+    @mcp.tool(
+        title="Delete Issue Attachment",
+        description="Delete one attachment (вложение) from a Yandex Tracker issue or one of its comments. "
+        "Deleting a comment attachment preserves the comment.",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True),
+    )
+    async def issue_delete_attachment(
+        ctx: Context[Any, AppContext],
+        issue_id: IssueID,
+        attachment_id: AttachmentID,
+    ) -> None:
+        _check_attachment_write_access(settings, issue_id)
+        await ctx.request_context.lifespan_context.issues.issue_delete_attachment(
+            issue_id, attachment_id, auth=get_yandex_auth(ctx)
         )
 
     @mcp.tool(
@@ -796,4 +847,93 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             issue_id,
             checklist_item_id,
             auth=get_yandex_auth(ctx),
+        )
+
+
+class DownloadedIssueAttachment(BaseModel):
+    issue_id: str
+    attachment_id: str
+    file_path: str = Field(
+        description="File path relative to the local attachment directory."
+    )
+    original_name: str
+    mime_type: str
+    size: int
+
+
+def register_issue_file_upload_tools(
+    settings: Settings, mcp: FastMCP[Any], attachments_dir: Path
+) -> None:
+    """Register local file upload on a writable, opted-in stdio server."""
+
+    @mcp.tool(
+        title="Attach Local File to Issue",
+        description="Upload a named local file to an existing Yandex Tracker issue "
+        "(загрузить файл, прикрепить вложение) and return its attachment ID. "
+        "Pass the filename directly (requires TRACKER_ATTACHMENT_UPLOAD_ENABLED). To show an image in a description, "
+        "embed `![name](/ajax/v2/attachments/<id>?inline=true)`.",
+        annotations=ToolAnnotations(readOnlyHint=False),
+    )
+    async def issue_add_attachment_local(
+        ctx: Context[Any, AppContext],
+        issue_id: IssueID,
+        file_path: LocalAttachmentPath,
+        filename: LocalAttachmentFilename = None,
+    ) -> IssueAttachment:
+        _check_attachment_write_access(settings, issue_id)
+        async with open_attachment(attachments_dir, file_path, filename) as (
+            name,
+            content,
+        ):
+            return (
+                await ctx.request_context.lifespan_context.issues.issue_add_attachment(
+                    issue_id,
+                    content=content,
+                    filename=name,
+                    auth=get_yandex_auth(ctx),
+                )
+            )
+
+
+def register_issue_file_download_tools(
+    settings: Settings, mcp: FastMCP[Any], attachments_dir: Path
+) -> None:
+    @mcp.tool(
+        title="Save Issue Attachment Locally",
+        description="Save a Yandex Tracker issue attachment (вложение задачи) to the "
+        "local attachment directory and return its relative path. Requires "
+        "TRACKER_ATTACHMENT_DOWNLOAD_ENABLED and refuses files over "
+        "TRACKER_ATTACHMENT_DOWNLOAD_MAX_BYTES.",
+        annotations=ToolAnnotations(readOnlyHint=False),
+    )
+    async def issue_download_attachment_local(
+        ctx: Context[Any, AppContext],
+        issue_id: IssueID,
+        attachment_id: AttachmentID,
+    ) -> DownloadedIssueAttachment:
+        validate_attachment_issue_key(issue_id)
+        # This reads Tracker and writes only to the local directory.
+        check_issue_access(settings, issue_id)
+        app = ctx.request_context.lifespan_context
+
+        async with app.issues.issue_open_attachment(
+            issue_id,
+            attachment_id,
+            max_bytes=settings.tracker_attachment_download_max_bytes,
+            timeout=settings.tracker_attachment_download_timeout,
+            auth=get_yandex_auth(ctx),
+        ) as download:
+            file_path, size = await save_attachment(
+                attachments_dir,
+                download.metadata.name,
+                download.chunks,
+            )
+
+        return DownloadedIssueAttachment(
+            issue_id=issue_id,
+            attachment_id=attachment_id,
+            file_path=file_path,
+            original_name=download.metadata.name,
+            mime_type=download.mime_type,
+            size=size,
         )

@@ -1,8 +1,10 @@
 import datetime
-from collections.abc import Sequence
+from collections.abc import AsyncIterable, Sequence
+from contextlib import AbstractAsyncContextManager
 from typing import Any, Protocol, runtime_checkable
 
 from .common import YandexAuth
+from .types.attachments import AttachmentDownload
 from .types.inputs import (
     ChecklistItemDeadlineInput,
     ChecklistItemInput,
@@ -47,6 +49,7 @@ class IssueProtocol(Protocol):
         issue_id: str,
         *,
         text: str,
+        attachment_ids: list[str] | None = None,
         summonees: list[str] | None = None,
         maillist_summonees: list[str] | None = None,
         markup_type: str | None = None,
@@ -59,6 +62,7 @@ class IssueProtocol(Protocol):
         comment_id: int,
         *,
         text: str,
+        attachment_ids: list[str] | None = None,
         summonees: list[str] | None = None,
         maillist_summonees: list[str] | None = None,
         markup_type: str | None = None,
@@ -130,6 +134,31 @@ class IssueProtocol(Protocol):
     async def issue_get_attachments(
         self, issue_id: str, *, auth: YandexAuth | None = None
     ) -> list[IssueAttachment]: ...
+    def issue_open_attachment(
+        self,
+        issue_id: str,
+        attachment_id: str,
+        *,
+        max_bytes: int,
+        timeout: float | None = None,
+        auth: YandexAuth | None = None,
+    ) -> AbstractAsyncContextManager[AttachmentDownload]: ...
+    async def issue_delete_attachment(
+        self,
+        issue_id: str,
+        attachment_id: str,
+        *,
+        auth: YandexAuth | None = None,
+    ) -> None: ...
+
+    async def issue_add_attachment(
+        self,
+        issue_id: str,
+        *,
+        content: AsyncIterable[bytes],
+        filename: str,
+        auth: YandexAuth | None = None,
+    ) -> IssueAttachment: ...
     async def issues_count(
         self, query: str, *, auth: YandexAuth | None = None
     ) -> int: ...
@@ -181,6 +210,7 @@ class IssueProtocol(Protocol):
         deadline: datetime.date | None = None,
         project: IssueProjectRef | None = None,
         auth: YandexAuth | None = None,
+        attachment_ids: list[str] | None = None,
         fields: dict[str, Any] | None = None,
     ) -> Issue: ...
     async def issue_get_transitions(

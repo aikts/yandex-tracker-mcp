@@ -64,7 +64,10 @@ class TestIssueAddComment:
             )
 
             result = await tracker_client.issue_add_comment(
-                "TEST-123", text="Ping", summonees=["user123"]
+                "TEST-123",
+                text="Ping",
+                summonees=["user123"],
+                attachment_ids=["temp-1", "temp-2"],
             )
 
             assert isinstance(result, IssueComment)
@@ -73,7 +76,11 @@ class TestIssueAddComment:
 
         capture.assert_called_once()
         capture.last_request.assert_json_body(
-            {"text": "Ping", "summonees": ["user123"]}
+            {
+                "text": "Ping",
+                "summonees": ["user123"],
+                "attachmentIds": ["temp-1", "temp-2"],
+            }
         )
 
     async def test_not_found(self, tracker_client: TrackerClient) -> None:

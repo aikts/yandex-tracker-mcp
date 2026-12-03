@@ -191,6 +191,7 @@ class TestProjectAddComment:
         mock_entities_protocol.project_add_comment.assert_called_once_with(
             "abc123",
             text="Hello",
+            attachment_ids=None,
             summonees=["user123"],
             maillist_summonees=None,
             auth=YandexAuth(),
@@ -228,6 +229,7 @@ class TestProjectUpdateComment:
             "abc123",
             1,
             text="Updated",
+            attachment_ids=None,
             summonees=None,
             maillist_summonees=None,
             auth=YandexAuth(),

@@ -13,8 +13,10 @@
 
 ## Entities
 
-`board`, `boards`, `comment`, `component`, `goal`, `issue`, `issues`, `portfolio`,
+`attachment`, `board`, `boards`, `comment`, `component`, `entity`, `goal`, `issue`, `issues`, `portfolio`,
 `project`, `queue`, `queues`, `user`, `users`.
+
+`entity` is used by tools shared across Tracker projects, portfolios and goals.
 
 A tool for a new entity means adding its prefix to `TOOL_NAME_ENTITIES` in that test,
 in the same PR - a deliberate line, not a regex that lets anything through.

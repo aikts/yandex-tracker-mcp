@@ -1,8 +1,12 @@
 import datetime
+from collections.abc import AsyncIterable
+from contextlib import AbstractAsyncContextManager
 from typing import Any, Protocol, runtime_checkable
 
 from mcp_tracker.tracker.proto.common import YandexAuth
+from mcp_tracker.tracker.proto.types.attachments import Attachment, AttachmentDownload
 from mcp_tracker.tracker.proto.types.entities import (
+    EntityType,
     GoalEntity,
     GoalSearchResult,
     GoalStatus,
@@ -23,6 +27,45 @@ from mcp_tracker.tracker.proto.types.issues import CommentsPage, IssueComment
 
 @runtime_checkable
 class EntitiesProtocol(Protocol):
+    async def entity_get_attachments(
+        self,
+        entity_type: EntityType,
+        entity_id: str,
+        *,
+        auth: YandexAuth | None = None,
+    ) -> list[Attachment]: ...
+
+    def entity_open_attachment(
+        self,
+        entity_type: EntityType,
+        entity_id: str,
+        attachment_id: str,
+        *,
+        max_bytes: int,
+        timeout: float | None = None,
+        auth: YandexAuth | None = None,
+    ) -> AbstractAsyncContextManager[AttachmentDownload]: ...
+
+    async def entity_delete_attachment(
+        self,
+        entity_type: EntityType,
+        entity_id: str,
+        attachment_id: str,
+        *,
+        auth: YandexAuth | None = None,
+    ) -> None: ...
+
+    async def entity_add_attachment(
+        self,
+        entity_type: EntityType,
+        entity_id: str,
+        *,
+        content: AsyncIterable[bytes],
+        filename: str,
+        notify: bool | None = None,
+        auth: YandexAuth | None = None,
+    ) -> list[Attachment]: ...
+
     async def project_get(
         self,
         entity_id: str,
@@ -253,6 +296,7 @@ class EntitiesProtocol(Protocol):
         entity_id: str,
         *,
         text: str,
+        attachment_ids: list[str] | None = None,
         summonees: list[str] | None = None,
         maillist_summonees: list[str] | None = None,
         auth: YandexAuth | None = None,
@@ -264,6 +308,7 @@ class EntitiesProtocol(Protocol):
         comment_id: int,
         *,
         text: str,
+        attachment_ids: list[str] | None = None,
         summonees: list[str] | None = None,
         maillist_summonees: list[str] | None = None,
         auth: YandexAuth | None = None,
@@ -291,6 +336,7 @@ class EntitiesProtocol(Protocol):
         entity_id: str,
         *,
         text: str,
+        attachment_ids: list[str] | None = None,
         summonees: list[str] | None = None,
         maillist_summonees: list[str] | None = None,
         auth: YandexAuth | None = None,
@@ -302,6 +348,7 @@ class EntitiesProtocol(Protocol):
         comment_id: int,
         *,
         text: str,
+        attachment_ids: list[str] | None = None,
         summonees: list[str] | None = None,
         maillist_summonees: list[str] | None = None,
         auth: YandexAuth | None = None,
@@ -329,6 +376,7 @@ class EntitiesProtocol(Protocol):
         entity_id: str,
         *,
         text: str,
+        attachment_ids: list[str] | None = None,
         summonees: list[str] | None = None,
         maillist_summonees: list[str] | None = None,
         auth: YandexAuth | None = None,
@@ -340,6 +388,7 @@ class EntitiesProtocol(Protocol):
         comment_id: int,
         *,
         text: str,
+        attachment_ids: list[str] | None = None,
         summonees: list[str] | None = None,
         maillist_summonees: list[str] | None = None,
         auth: YandexAuth | None = None,

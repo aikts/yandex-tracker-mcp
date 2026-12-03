@@ -19,10 +19,12 @@ from tests.mcp.server.tool_listing import REGISTERED_TOOLS, TOOL_NAMES
 # anything through.
 TOOL_NAME_ENTITIES = frozenset(
     {
+        "attachment",
         "board",
         "boards",
         "comment",
         "component",
+        "entity",
         "goal",
         "issue",
         "issues",

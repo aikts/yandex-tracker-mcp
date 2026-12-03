@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -13,6 +14,7 @@ from mcp.types import CallToolResult
 from mcp_tracker.mcp.context import AppContext
 from mcp_tracker.mcp.server import Lifespan, create_mcp_server
 from mcp_tracker.settings import Settings
+from mcp_tracker.tracker.proto.attachments import AttachmentsProtocol
 from mcp_tracker.tracker.proto.boards import BoardsProtocol
 from mcp_tracker.tracker.proto.components import ComponentsProtocol
 from mcp_tracker.tracker.proto.entities import EntitiesProtocol
@@ -82,8 +84,14 @@ def create_test_settings(
     read_only: bool = False,
     read_only_queues: list[str] | None = None,
     entities_enabled: bool = True,
+    attachment_upload_enabled: bool = True,
+    attachment_download_enabled: bool = True,
+    attachments_dir: Path | None = None,
 ) -> Settings:
     """Create Settings for testing with minimal required configuration.
+
+    The opt-in groups (entity tools, file upload) default to on, so the default
+    server exposes the whole tool surface the docs have to cover.
 
     `model_construct` skips validation, so the queue lists go through
     `decode_queue_keys` explicitly - tests must see the same normalised sets a
@@ -97,6 +105,9 @@ def create_test_settings(
         tracker_read_only=read_only,
         tracker_read_only_queues=Settings.decode_queue_keys(read_only_queues),
         tracker_entities_enabled=entities_enabled,
+        tracker_attachment_upload_enabled=attachment_upload_enabled,
+        tracker_attachment_download_enabled=attachment_download_enabled,
+        tracker_attachments_dir=attachments_dir or Path.cwd().resolve(),
         tools_cache_enabled=False,
         oauth_enabled=False,
         host="0.0.0.0",
@@ -111,21 +122,35 @@ def create_test_settings(
 
 
 @pytest.fixture
-def test_settings() -> Settings:
-    """Create Settings for testing with minimal required configuration."""
-    return create_test_settings()
+def upload_root(tmp_path: Path) -> Path:
+    root = tmp_path.resolve() / "upload-root"
+    root.mkdir()
+    return root
 
 
 @pytest.fixture
-def test_settings_with_queue_limits() -> Settings:
+def test_settings(upload_root: Path) -> Settings:
+    """Create Settings for testing with minimal required configuration."""
+    return create_test_settings(attachments_dir=upload_root)
+
+
+@pytest.fixture
+def test_settings_with_queue_limits(upload_root: Path) -> Settings:
     """Settings with queue restrictions enabled."""
-    return create_test_settings(limit_queues=["ALLOWED", "PERMITTED"])
+    return create_test_settings(
+        limit_queues=["ALLOWED", "PERMITTED"], attachments_dir=upload_root
+    )
 
 
 @pytest.fixture
 def mock_queues_protocol() -> AsyncMock:
     """Create a mock QueuesProtocol."""
     return AsyncMock(spec=QueuesProtocol)
+
+
+@pytest.fixture
+def mock_attachments_protocol() -> AsyncMock:
+    return AsyncMock(spec=AttachmentsProtocol)
 
 
 @pytest.fixture
@@ -172,6 +197,7 @@ def mock_components_protocol() -> AsyncMock:
 
 @pytest.fixture
 def mock_app_context(
+    mock_attachments_protocol: AsyncMock,
     mock_queues_protocol: AsyncMock,
     mock_issues_protocol: AsyncMock,
     mock_fields_protocol: AsyncMock,
@@ -183,6 +209,7 @@ def mock_app_context(
 ) -> AppContext:
     """Create AppContext with mock protocols."""
     return AppContext(
+        attachments=mock_attachments_protocol,
         queues=mock_queues_protocol,
         issues=mock_issues_protocol,
         fields=mock_fields_protocol,
@@ -271,14 +298,16 @@ async def client_session_entities_disabled(
 
 
 @pytest.fixture
-def test_settings_with_read_only_queues() -> Settings:
+def test_settings_with_read_only_queues(upload_root: Path) -> Settings:
     """Settings with per-queue read-only access configured.
 
     Write tools are registered globally, but mutations targeting a queue in
     ``tracker_read_only_queues`` are rejected. ``READONLY`` is read-only while
     other queues (e.g. ``TEST``) remain read-write.
     """
-    return create_test_settings(read_only_queues=["READONLY"])
+    return create_test_settings(
+        read_only_queues=["READONLY"], attachments_dir=upload_root
+    )
 
 
 @pytest.fixture

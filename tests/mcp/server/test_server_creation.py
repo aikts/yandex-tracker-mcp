@@ -1,6 +1,9 @@
 import pytest
 from mcp.client.session import ClientSession
 
+from mcp_tracker.mcp.server import create_mcp_server
+from tests.mcp.conftest import create_test_settings
+
 # Read-only tool names (35 tools) - always registered
 READ_ONLY_TOOL_NAMES = [
     # Queue tools (6)
@@ -36,6 +39,7 @@ READ_ONLY_TOOL_NAMES = [
     "issues_count",
     "issue_get_worklogs",
     "issue_get_attachments",
+    "issue_get_attachment_content",
     "issue_get_checklist",
     "issue_get_transitions",
     "issue_get_changelog",
@@ -78,6 +82,7 @@ WRITE_TOOL_NAMES = [
     "issue_add_comment",
     "issue_update_comment",
     "issue_delete_comment",
+    "issue_delete_attachment",
     "issue_add_link",
     "issue_delete_link",
     "issue_move",
@@ -88,6 +93,7 @@ WRITE_TOOL_NAMES = [
 
 # Entity write tools - require both write mode and TRACKER_ENTITIES_ENABLED
 ENTITY_WRITE_TOOL_NAMES = [
+    "entity_delete_attachment",
     "project_create",
     "project_update",
     "project_delete",
@@ -120,11 +126,32 @@ ENTITY_WRITE_TOOL_NAMES = [
     "goal_delete_comment",
 ]
 
+# Tools that read local files - require both write mode and TRACKER_ATTACHMENT_UPLOAD_ENABLED
+BASE_FILE_UPLOAD_TOOL_NAMES = [
+    "issue_add_attachment_local",
+    "attachment_add_temporary_local",
+]
+
+ISSUE_FILE_DOWNLOAD_TOOL_NAMES = ["issue_download_attachment_local"]
+
+ENTITY_FILE_UPLOAD_TOOL_NAMES = ["entity_add_attachment_local"]
+ENTITY_ATTACHMENT_RETRIEVAL_TOOL_NAMES = ["entity_get_attachments"]
+FILE_UPLOAD_TOOL_NAMES = BASE_FILE_UPLOAD_TOOL_NAMES + ENTITY_FILE_UPLOAD_TOOL_NAMES
+FILE_DOWNLOAD_TOOL_NAMES = ISSUE_FILE_DOWNLOAD_TOOL_NAMES
+
 ALL_READ_ONLY_TOOL_NAMES = READ_ONLY_TOOL_NAMES + ENTITY_READ_ONLY_TOOL_NAMES
-ALL_WRITE_TOOL_NAMES = WRITE_TOOL_NAMES + ENTITY_WRITE_TOOL_NAMES
+READ_ONLY_MODE_TOOL_NAMES = (
+    ALL_READ_ONLY_TOOL_NAMES + ENTITY_ATTACHMENT_RETRIEVAL_TOOL_NAMES
+)
+ALL_WRITE_TOOL_NAMES = (
+    WRITE_TOOL_NAMES
+    + ENTITY_WRITE_TOOL_NAMES
+    + FILE_UPLOAD_TOOL_NAMES
+    + FILE_DOWNLOAD_TOOL_NAMES
+)
 
 # All tool names that should be registered in normal mode (entity tools enabled)
-EXPECTED_TOOL_NAMES = ALL_READ_ONLY_TOOL_NAMES + ALL_WRITE_TOOL_NAMES
+EXPECTED_TOOL_NAMES = READ_ONLY_MODE_TOOL_NAMES + ALL_WRITE_TOOL_NAMES
 
 
 class TestToolRegistration:
@@ -143,7 +170,7 @@ class TestToolRegistration:
 class TestReadOnlyModeToolRegistration:
     """Test tool registration in read-only mode."""
 
-    @pytest.mark.parametrize("tool_name", ALL_READ_ONLY_TOOL_NAMES)
+    @pytest.mark.parametrize("tool_name", READ_ONLY_MODE_TOOL_NAMES)
     async def test_read_only_tools_are_registered(
         self,
         client_session_read_only: ClientSession,
@@ -178,8 +205,8 @@ class TestReadOnlyModeToolRegistration:
         """Read-only mode should have only read-only tools."""
         result = await client_session_read_only.list_tools()
 
-        assert len(result.tools) == len(ALL_READ_ONLY_TOOL_NAMES), (
-            f"Expected {len(ALL_READ_ONLY_TOOL_NAMES)} tools in read-only mode, "
+        assert len(result.tools) == len(READ_ONLY_MODE_TOOL_NAMES), (
+            f"Expected {len(READ_ONLY_MODE_TOOL_NAMES)} tools in read-only mode, "
             f"got {len(result.tools)}"
         )
 
@@ -200,7 +227,11 @@ class TestEntityToolRegistration:
     """Entity tools are opt-in via TRACKER_ENTITIES_ENABLED (default off)."""
 
     @pytest.mark.parametrize(
-        "tool_name", ENTITY_READ_ONLY_TOOL_NAMES + ENTITY_WRITE_TOOL_NAMES
+        "tool_name",
+        ENTITY_READ_ONLY_TOOL_NAMES
+        + ENTITY_WRITE_TOOL_NAMES
+        + ENTITY_FILE_UPLOAD_TOOL_NAMES
+        + ENTITY_ATTACHMENT_RETRIEVAL_TOOL_NAMES,
     )
     async def test_entity_tools_are_not_registered_by_default(
         self,
@@ -215,7 +246,13 @@ class TestEntityToolRegistration:
             f"tracker_entities_enabled is False"
         )
 
-    @pytest.mark.parametrize("tool_name", READ_ONLY_TOOL_NAMES + WRITE_TOOL_NAMES)
+    @pytest.mark.parametrize(
+        "tool_name",
+        READ_ONLY_TOOL_NAMES
+        + WRITE_TOOL_NAMES
+        + BASE_FILE_UPLOAD_TOOL_NAMES
+        + ISSUE_FILE_DOWNLOAD_TOOL_NAMES,
+    )
     async def test_non_entity_tools_stay_registered(
         self,
         client_session_entities_disabled: ClientSession,
@@ -232,11 +269,92 @@ class TestEntityToolRegistration:
     ) -> None:
         result = await client_session_entities_disabled.list_tools()
 
-        expected = len(READ_ONLY_TOOL_NAMES) + len(WRITE_TOOL_NAMES)
+        expected = (
+            len(READ_ONLY_TOOL_NAMES)
+            + len(WRITE_TOOL_NAMES)
+            + len(BASE_FILE_UPLOAD_TOOL_NAMES)
+            + len(ISSUE_FILE_DOWNLOAD_TOOL_NAMES)
+        )
         assert len(result.tools) == expected, (
             f"Expected {expected} tools with entity tools disabled, "
             f"got {len(result.tools)}"
         )
+
+
+class TestFileUploadToolRegistration:
+    """`issue_add_attachment_local` reads local files, so it needs its own opt-in
+    (TRACKER_ATTACHMENT_UPLOAD_ENABLED, default off) on top of a writable server."""
+
+    @pytest.mark.parametrize(
+        ("read_only", "attachment_upload_enabled", "registered"),
+        [
+            pytest.param(False, False, False, id="default-flag-off"),
+            pytest.param(True, True, False, id="read-only-despite-flag"),
+            pytest.param(True, False, False, id="read-only-flag-off"),
+            pytest.param(False, True, True, id="enabled"),
+        ],
+    )
+    @pytest.mark.parametrize("tool_name", FILE_UPLOAD_TOOL_NAMES)
+    async def test_registered_only_when_enabled_and_writable(
+        self,
+        tool_name: str,
+        read_only: bool,
+        attachment_upload_enabled: bool,
+        registered: bool,
+    ) -> None:
+        server = create_mcp_server(
+            settings=create_test_settings(
+                read_only=read_only, attachment_upload_enabled=attachment_upload_enabled
+            )
+        )
+
+        tool_names = {tool.name for tool in await server.list_tools()}
+
+        assert (tool_name in tool_names) is registered
+
+    async def test_the_flag_gates_nothing_else(self) -> None:
+        enabled = create_mcp_server(settings=create_test_settings())
+        disabled = create_mcp_server(
+            settings=create_test_settings(attachment_upload_enabled=False)
+        )
+
+        enabled_names = {tool.name for tool in await enabled.list_tools()}
+        disabled_names = {tool.name for tool in await disabled.list_tools()}
+
+        assert enabled_names - disabled_names == set(FILE_UPLOAD_TOOL_NAMES)
+
+
+@pytest.mark.parametrize(
+    "tool_name", ["issue_delete_attachment", "entity_delete_attachment"]
+)
+async def test_attachment_deletion_is_available_over_http_without_local_files(
+    tool_name: str,
+) -> None:
+    settings = create_test_settings(
+        attachment_upload_enabled=False, attachment_download_enabled=False
+    )
+    settings.transport = "streamable-http"
+    settings.tracker_attachments_dir = None
+    tools = {tool.name: tool for tool in await create_mcp_server(settings).list_tools()}
+    annotations = tools[tool_name].annotations
+    assert annotations is not None and annotations.destructiveHint
+    assert annotations.readOnlyHint is False
+
+
+async def test_local_download_has_its_own_opt_in() -> None:
+    enabled = create_mcp_server(
+        settings=create_test_settings(attachment_upload_enabled=False)
+    )
+    disabled = create_mcp_server(
+        settings=create_test_settings(
+            attachment_upload_enabled=False, attachment_download_enabled=False
+        )
+    )
+
+    enabled_names = {tool.name for tool in await enabled.list_tools()}
+    disabled_names = {tool.name for tool in await disabled.list_tools()}
+    assert enabled_names - disabled_names == set(FILE_DOWNLOAD_TOOL_NAMES)
+    assert not enabled_names.intersection(FILE_UPLOAD_TOOL_NAMES)
 
 
 class TestResourceRegistration:

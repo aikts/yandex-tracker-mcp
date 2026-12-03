@@ -140,6 +140,7 @@ class TestGoalAddComment:
         mock_entities_protocol.goal_add_comment.assert_called_once_with(
             "ghi789",
             text="Hello",
+            attachment_ids=None,
             summonees=["user123"],
             maillist_summonees=None,
             auth=YandexAuth(),
@@ -177,6 +178,7 @@ class TestGoalUpdateComment:
             "ghi789",
             1,
             text="Updated",
+            attachment_ids=None,
             summonees=None,
             maillist_summonees=None,
             auth=YandexAuth(),

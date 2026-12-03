@@ -63,6 +63,38 @@ CursorPerPageParam = Annotated[
     ),
 ]
 
+AttachmentID = Annotated[
+    str,
+    Field(
+        description="Attachment ID returned by the owning resource’s attachment list or comments."
+    ),
+]
+
+TemporaryAttachmentIDs = Annotated[
+    list[str] | None,
+    Field(
+        description="Single-use IDs from attachment_add_temporary_local. "
+        "Omit if no files are being attached.",
+    ),
+]
+
+LocalAttachmentPath = Annotated[
+    str,
+    Field(
+        description="Pass the supplied filename or relative subpath as-is. The server opens "
+        "the regular file in its configured attachment directory. For a file named "
+        "2.txt at the top level, pass 2.txt.",
+        examples=["2.txt", "screenshots/login.png"],
+    ),
+]
+
+LocalAttachmentFilename = Annotated[
+    str | None,
+    Field(
+        description="Name to store the attachment under. Defaults to the file's own name."
+    ),
+]
+
 IssueID = Annotated[
     str,
     Field(description="Issue ID in the format '<project>-<id>', like 'SOMEPROJECT-1'"),

@@ -1,23 +1,34 @@
 import asyncio
 import datetime
 import logging
+import mimetypes
 import random
 import time
 from asyncio import CancelledError
-from collections.abc import AsyncIterator, Collection, Mapping, Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from email.message import Message
 from typing import Any, Literal
+from urllib.parse import quote
 
 import jwt
 import yandexcloud
-from aiohttp import ClientResponse, ClientSession, ClientTimeout
+from aiohttp import ClientResponse, ClientSession, ClientTimeout, FormData
+from aiohttp.payload import AsyncIterablePayload
 from pydantic import BaseModel, Field, RootModel
 from yandex.cloud.iam.v1.iam_token_service_pb2 import CreateIamTokenRequest
 from yandex.cloud.iam.v1.iam_token_service_pb2_grpc import IamTokenServiceStub
 from yarl import URL
 
+from mcp_tracker.tracker.custom.entity_attachment_paths import (
+    entity_attachment_id,
+    entity_download_url,
+    entity_path,
+)
 from mcp_tracker.tracker.custom.errors import (
+    AttachmentNotFound,
+    AttachmentTooLarge,
     BoardNotFound,
     ChecklistBatchPartiallyAdded,
     ChecklistItemEmptyUpdate,
@@ -26,6 +37,7 @@ from mcp_tracker.tracker.custom.errors import (
     ComponentEmptyUpdate,
     ComponentNotFound,
     ComponentVersionConflict,
+    EntityAttachmentNotFound,
     EntityLinksOnlyUpdate,
     FieldClearConflict,
     IssueNotFound,
@@ -36,6 +48,11 @@ from mcp_tracker.tracker.custom.errors import (
     TrackerAPITimeout,
     YandexTrackerError,
 )
+from mcp_tracker.tracker.custom.issue_attachment_paths import (
+    issue_attachment_collection_path,
+    issue_attachment_path,
+)
+from mcp_tracker.tracker.proto.attachments import AttachmentsProtocol
 from mcp_tracker.tracker.proto.boards import BoardsProtocol
 from mcp_tracker.tracker.proto.common import YandexAuth
 from mcp_tracker.tracker.proto.components import ComponentsProtocol
@@ -44,10 +61,12 @@ from mcp_tracker.tracker.proto.fields import GlobalDataProtocol
 from mcp_tracker.tracker.proto.issues import IssueProtocol
 from mcp_tracker.tracker.proto.queues import QueuesProtocol
 from mcp_tracker.tracker.proto.templates import TemplatesProtocol
+from mcp_tracker.tracker.proto.types.attachments import Attachment, AttachmentDownload
 from mcp_tracker.tracker.proto.types.boards import Board, BoardColumnDetail, Sprint
 from mcp_tracker.tracker.proto.types.components import Component
 from mcp_tracker.tracker.proto.types.entities import (
     DEFAULT_ENTITY_FIELDS_PARAM,
+    EntityType,
     GoalEntity,
     GoalSearchResult,
     GoalStatus,
@@ -110,7 +129,12 @@ IssueList = RootModel[list[Issue]]
 IssueCommentList = RootModel[list[IssueComment]]
 WorklogList = RootModel[list[Worklog]]
 IssueAttachmentList = RootModel[list[IssueAttachment]]
+AttachmentList = RootModel[list[Attachment]]
 ChecklistItemList = RootModel[list[ChecklistItem]]
+
+
+class EntityAttachmentsResponse(BaseModel):
+    attachments: list[Attachment]
 
 
 class EntityCommentsRelativePage(BaseModel):
@@ -297,6 +321,7 @@ BOARDS_PAGE_MAX = 500
 
 
 class TrackerClient(
+    AttachmentsProtocol,
     QueuesProtocol,
     IssueProtocol,
     GlobalDataProtocol,
@@ -317,6 +342,7 @@ class TrackerClient(
         cloud_org_id: str | None = None,
         base_url: str = "https://api.tracker.yandex.net",
         timeout: float = 10,
+        upload_timeout: float = 300,
     ):
         self._token = token
         self._token_type = token_type
@@ -328,8 +354,10 @@ class TrackerClient(
         self._cloud_org_id = cloud_org_id
 
         self._timeout = timeout
+        self._upload_timeout = upload_timeout
+        self._base_url = URL(base_url)
         self._session = ClientSession(
-            base_url=base_url,
+            base_url=self._base_url,
             timeout=ClientTimeout(total=timeout),
         )
 
@@ -385,7 +413,9 @@ class TrackerClient(
         return headers
 
     @staticmethod
-    async def _raise_for_status(response: ClientResponse) -> None:
+    async def _raise_for_status(
+        response: ClientResponse, *, allow_redirects: bool
+    ) -> None:
         """Raise `TrackerAPIError` carrying the API's own explanation of the failure.
 
         `ClientResponse.raise_for_status()` discards the response body, which is
@@ -393,7 +423,7 @@ class TrackerClient(
         issue_create call was rejected with 422), leaving the caller with a bare
         "Unprocessable Entity".
         """
-        if response.status < 400:
+        if response.status < (400 if allow_redirects else 300):
             return
 
         try:
@@ -417,9 +447,13 @@ class TrackerClient(
         auth: YandexAuth | None,
         params: Mapping[str, Any] | None = None,
         json: Any = None,
+        data: Any = None,
         not_found: YandexTrackerError | None = None,
         conflict: YandexTrackerError | None = None,
         allow_statuses: Collection[int] = (),
+        timeout: float | None = None,
+        timeout_setting: str = "TRACKER_API_TIMEOUT",
+        allow_redirects: bool = True,
     ) -> AsyncIterator[ClientResponse]:
         """Every request to the Tracker API goes through here.
 
@@ -435,28 +469,43 @@ class TrackerClient(
 
         `allow_statuses` hands a status back to the caller instead of raising -
         for the one method that answers a 404 with `None` rather than an error.
+
+        `timeout` replaces the session's per-request budget for this request, and
+        `timeout_setting` names the variable that sets it in the timeout error.
+        File transfers use their own budgets because the limit covers the
+        entire request and response, including streaming the body.
         """
         # Built before the `try`: the service account's IAM fetch is not a
         # Tracker request and must not be reported as one timing out.
         headers = await self._build_headers(auth)
+        budget = self._timeout if timeout is None else timeout
 
         try:
             async with self._session.request(
-                method, url, headers=headers, params=params, json=json
+                method,
+                url,
+                headers=headers,
+                params=params,
+                json=json,
+                data=data,
+                timeout=ClientTimeout(total=budget),
+                allow_redirects=allow_redirects,
             ) as response:
                 if response.status not in allow_statuses:
                     if not_found is not None and response.status == 404:
                         raise not_found
                     if conflict is not None and response.status in (409, 412):
                         raise conflict
-                    await self._raise_for_status(response)
+                    await self._raise_for_status(
+                        response, allow_redirects=allow_redirects
+                    )
                 yield response
         except TimeoutError as exc:
             # A body read that times out lands here too: it runs inside the
             # caller's `async with`, and that exception is thrown back in at the
             # `yield` above.
             raise TrackerAPITimeout(
-                method=method, url=url, timeout=self._timeout
+                method=method, url=url, timeout=budget, setting=timeout_setting
             ) from exc
 
     async def _read(
@@ -469,6 +518,7 @@ class TrackerClient(
         json: Any = None,
         not_found: YandexTrackerError | None = None,
         conflict: YandexTrackerError | None = None,
+        allow_redirects: bool = True,
     ) -> bytes:
         """The body of a request whose caller needs nothing else from the response."""
         async with self._request(
@@ -479,6 +529,7 @@ class TrackerClient(
             json=json,
             not_found=not_found,
             conflict=conflict,
+            allow_redirects=allow_redirects,
         ) as response:
             return await response.read()
 
@@ -786,7 +837,7 @@ class TrackerClient(
         cursor: str | None = None,
         auth: YandexAuth | None = None,
     ) -> CommentsPage:
-        params: dict[str, Any] = {"perPage": per_page}
+        params: dict[str, Any] = {"perPage": per_page, "expand": "attachments"}
         if cursor is not None:
             # `id` is exclusive: the page starts after that comment.
             params["id"] = cursor
@@ -809,6 +860,7 @@ class TrackerClient(
         issue_id: str,
         *,
         text: str,
+        attachment_ids: list[str] | None = None,
         summonees: list[str] | None = None,
         maillist_summonees: list[str] | None = None,
         markup_type: str | None = None,
@@ -817,6 +869,8 @@ class TrackerClient(
     ) -> IssueComment:
         """Добавить комментарий к задаче."""
         body: dict[str, Any] = {"text": text}
+        if attachment_ids:
+            body["attachmentIds"] = attachment_ids
         if summonees is not None:
             body["summonees"] = summonees
         if maillist_summonees is not None:
@@ -845,6 +899,7 @@ class TrackerClient(
         comment_id: int,
         *,
         text: str,
+        attachment_ids: list[str] | None = None,
         summonees: list[str] | None = None,
         maillist_summonees: list[str] | None = None,
         markup_type: str | None = None,
@@ -852,6 +907,8 @@ class TrackerClient(
     ) -> IssueComment:
         """Изменить комментарий в задаче."""
         body: dict[str, Any] = {"text": text}
+        if attachment_ids:
+            body["attachmentIds"] = attachment_ids
         if summonees is not None:
             body["summonees"] = summonees
         if maillist_summonees is not None:
@@ -1044,6 +1101,291 @@ class TrackerClient(
                 not_found=IssueNotFound(issue_id),
             )
         ).root
+
+    @asynccontextmanager
+    async def issue_open_attachment(
+        self,
+        issue_id: str,
+        attachment_id: str,
+        *,
+        max_bytes: int,
+        timeout: float | None = None,
+        auth: YandexAuth | None = None,
+    ) -> AsyncIterator[AttachmentDownload]:
+        path = issue_attachment_path(issue_id, attachment_id)
+        not_found = AttachmentNotFound(issue_id, attachment_id)
+        async with self._request(
+            "GET", path, auth=auth, not_found=not_found, allow_redirects=False
+        ) as response:
+            metadata = IssueAttachment.model_validate_json(await response.read())
+        if metadata.name in {"", ".", ".."}:
+            raise not_found
+
+        # Keep the original Tracker filename intact as one URL segment.
+        async with self._open_attachment(
+            f"{path}/{quote(metadata.name, safe='')}",
+            metadata,
+            max_bytes=max_bytes,
+            timeout=timeout,
+            auth=auth,
+            not_found=not_found,
+        ) as download:
+            yield download
+
+    @asynccontextmanager
+    async def _open_attachment(
+        self,
+        path: str,
+        metadata: Attachment,
+        *,
+        max_bytes: int,
+        timeout: float | None = None,
+        auth: YandexAuth | None = None,
+        not_found: YandexTrackerError | None = None,
+    ) -> AsyncIterator[AttachmentDownload]:
+        """Stream bytes from a Tracker path resolved by the owning resource."""
+        if metadata.size is not None and metadata.size > max_bytes:
+            raise AttachmentTooLarge(max_bytes)
+
+        async with self._request(
+            "GET",
+            path,
+            auth=auth,
+            not_found=not_found,
+            allow_redirects=False,
+            timeout=timeout,
+            timeout_setting=(
+                "TRACKER_ATTACHMENT_DOWNLOAD_TIMEOUT"
+                if timeout is not None
+                else "TRACKER_API_TIMEOUT"
+            ),
+        ) as response:
+            if response.status != 200:
+                raise YandexTrackerError(
+                    f"Expected a complete attachment (HTTP 200), got HTTP {response.status}."
+                )
+            length = response.content_length
+            if (
+                response.headers.get("Content-Encoding", "identity") == "identity"
+                and length is not None
+                and length > max_bytes
+            ):
+                raise AttachmentTooLarge(max_bytes)
+
+            async def chunks() -> AsyncIterator[bytes]:
+                total = 0
+                async for chunk in response.content.iter_chunked(64 * 1024):
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise AttachmentTooLarge(max_bytes)
+                    yield chunk
+                if metadata.size is not None and total != metadata.size:
+                    raise YandexTrackerError(
+                        f"Attachment size mismatch: expected {metadata.size} bytes, received {total}."
+                    )
+
+            response_type = Message()
+            response_type["Content-Type"] = (
+                response.headers.get("Content-Type") or "application/octet-stream"
+            )
+            content_type = Message()
+            content_type["Content-Type"] = (
+                metadata.mimetype or response_type.get_content_type()
+            )
+            mime_type = content_type.get_content_type()
+            charset = content_type.get_content_charset()
+            # Tracker metadata can omit a charset supplied by the response.
+            if charset is None and mime_type == response_type.get_content_type():
+                charset = response_type.get_content_charset()
+
+            yield AttachmentDownload(
+                metadata=metadata, mime_type=mime_type, charset=charset, chunks=chunks()
+            )
+
+    async def issue_delete_attachment(
+        self,
+        issue_id: str,
+        attachment_id: str,
+        *,
+        auth: YandexAuth | None = None,
+    ) -> None:
+        path = issue_attachment_path(issue_id, attachment_id)
+        await self._read(
+            "DELETE",
+            path,
+            auth=auth,
+            not_found=AttachmentNotFound(issue_id, attachment_id),
+            allow_redirects=False,
+        )
+
+    async def issue_add_attachment(
+        self,
+        issue_id: str,
+        *,
+        content: AsyncIterable[bytes],
+        filename: str,
+        auth: YandexAuth | None = None,
+    ) -> IssueAttachment:
+        payload = await self._upload_attachment(
+            f"{issue_attachment_collection_path(issue_id)}/",
+            content=content,
+            filename=filename,
+            auth=auth,
+            not_found=IssueNotFound(issue_id),
+        )
+        return IssueAttachment.model_validate_json(payload)
+
+    async def upload_temporary_attachment(
+        self,
+        *,
+        content: AsyncIterable[bytes],
+        filename: str,
+        auth: YandexAuth | None = None,
+    ) -> Attachment:
+        payload = await self._upload_attachment(
+            "v3/attachments", content=content, filename=filename, auth=auth
+        )
+        return Attachment.model_validate_json(payload)
+
+    async def _upload_attachment(
+        self,
+        path: str,
+        *,
+        content: AsyncIterable[bytes],
+        filename: str,
+        auth: YandexAuth | None,
+        not_found: YandexTrackerError | None = None,
+    ) -> bytes:
+        # The name goes both ways the API documents: as the `filename` query
+        # parameter and as the multipart part's own filename.
+        mime_type, encoding = mimetypes.guess_type(filename)
+        # The multipart body contains the compressed bytes as stored on disk.
+        if encoding:
+            mime_type = "application/gzip" if encoding == "gzip" else None
+        form = FormData()
+        form.add_field(
+            "file",
+            AsyncIterablePayload(
+                content,
+                content_type=mime_type or "application/octet-stream",
+            ),
+            filename=filename,
+        )
+        async with self._request(
+            "POST",
+            path,
+            auth=auth,
+            params={"filename": filename},
+            data=form,
+            not_found=not_found,
+            timeout=self._upload_timeout,
+            timeout_setting="TRACKER_ATTACHMENT_UPLOAD_TIMEOUT",
+            allow_redirects=False,
+        ) as response:
+            return await response.read()
+
+    async def entity_get_attachments(
+        self,
+        entity_type: EntityType,
+        entity_id: str,
+        *,
+        auth: YandexAuth | None = None,
+    ) -> list[Attachment]:
+        path = entity_path(entity_type, entity_id)
+        return AttachmentList.model_validate_json(
+            await self._read(
+                "GET",
+                f"{path}/attachments",
+                auth=auth,
+                not_found=EntityAttachmentNotFound(entity_type, entity_id),
+                allow_redirects=False,
+            )
+        ).root
+
+    @asynccontextmanager
+    async def entity_open_attachment(
+        self,
+        entity_type: EntityType,
+        entity_id: str,
+        attachment_id: str,
+        *,
+        max_bytes: int,
+        timeout: float | None = None,
+        auth: YandexAuth | None = None,
+    ) -> AsyncIterator[AttachmentDownload]:
+        path = entity_path(entity_type, entity_id)
+        file_id = entity_attachment_id(attachment_id)
+        not_found = EntityAttachmentNotFound(entity_type, entity_id, file_id)
+        async with self._request(
+            "GET",
+            f"{path}/attachments/{file_id}",
+            auth=auth,
+            not_found=not_found,
+            allow_redirects=False,
+        ) as response:
+            metadata = Attachment.model_validate_json(await response.read())
+            if metadata.id != file_id:
+                raise not_found
+            download_path = entity_download_url(
+                metadata.content, self._base_url, file_id
+            )
+
+        async with self._open_attachment(
+            download_path,
+            metadata,
+            max_bytes=max_bytes,
+            timeout=timeout,
+            auth=auth,
+            not_found=not_found,
+        ) as download:
+            yield download
+
+    async def entity_delete_attachment(
+        self,
+        entity_type: EntityType,
+        entity_id: str,
+        attachment_id: str,
+        *,
+        auth: YandexAuth | None = None,
+    ) -> None:
+        path = entity_path(entity_type, entity_id)
+        file_id = entity_attachment_id(attachment_id)
+        await self._read(
+            "DELETE",
+            f"{path}/attachments/{file_id}",
+            auth=auth,
+            not_found=EntityAttachmentNotFound(entity_type, entity_id, file_id),
+            allow_redirects=False,
+        )
+
+    async def entity_add_attachment(
+        self,
+        entity_type: EntityType,
+        entity_id: str,
+        *,
+        content: AsyncIterable[bytes],
+        filename: str,
+        notify: bool | None = None,
+        auth: YandexAuth | None = None,
+    ) -> list[Attachment]:
+        path = entity_path(entity_type, entity_id)
+        temporary = await self.upload_temporary_attachment(
+            content=content, filename=filename, auth=auth
+        )
+        file_id = entity_attachment_id(temporary.id)
+        params = {"expand": "attachments"}
+        if notify is not None:
+            params["notify"] = str(notify).lower()
+        return EntityAttachmentsResponse.model_validate_json(
+            await self._read(
+                "POST",
+                f"{path}/attachments/{file_id}",
+                auth=auth,
+                params=params,
+                not_found=EntityAttachmentNotFound(entity_type, entity_id, file_id),
+                allow_redirects=False,
+            )
+        ).attachments
 
     async def users_list(
         self, per_page: int = 50, page: int = 1, *, auth: YandexAuth | None = None
@@ -1256,6 +1598,7 @@ class TrackerClient(
         deadline: datetime.date | None = None,
         project: IssueProjectRef | None = None,
         auth: YandexAuth | None = None,
+        attachment_ids: list[str] | None = None,
         fields: dict[str, Any] | None = None,
     ) -> Issue:
         body: dict[str, Any] = {
@@ -1287,6 +1630,9 @@ class TrackerClient(
             body["deadline"] = deadline.isoformat()
         if project is not None:
             body["project"] = _ref_body(project)
+
+        if attachment_ids:
+            body["attachmentIds"] = attachment_ids
 
         # Applied last on purpose: an entry here overrides the dedicated
         # parameter of the same name, and an explicit null clears the field.
@@ -2158,7 +2504,7 @@ class TrackerClient(
         cursor: str | None,
         auth: YandexAuth | None,
     ) -> CommentsPage:
-        params: dict[str, Any] = {"perPage": per_page}
+        params: dict[str, Any] = {"perPage": per_page, "expand": "attachments"}
         if cursor is not None:
             # `from` is exclusive: the page starts after that comment.
             params["from"] = cursor
@@ -2185,11 +2531,14 @@ class TrackerClient(
         entity_id: str,
         *,
         text: str,
+        attachment_ids: list[str] | None,
         summonees: list[str] | None,
         maillist_summonees: list[str] | None,
         auth: YandexAuth | None,
     ) -> IssueComment:
         body: dict[str, Any] = {"text": text}
+        if attachment_ids:
+            body["attachmentIds"] = attachment_ids
         if summonees is not None:
             body["summonees"] = summonees
         if maillist_summonees is not None:
@@ -2211,11 +2560,14 @@ class TrackerClient(
         comment_id: int,
         *,
         text: str,
+        attachment_ids: list[str] | None,
         summonees: list[str] | None,
         maillist_summonees: list[str] | None,
         auth: YandexAuth | None,
     ) -> IssueComment:
         body: dict[str, Any] = {"text": text}
+        if attachment_ids:
+            body["attachmentIds"] = attachment_ids
         if summonees is not None:
             body["summonees"] = summonees
         if maillist_summonees is not None:
@@ -2261,6 +2613,7 @@ class TrackerClient(
         entity_id: str,
         *,
         text: str,
+        attachment_ids: list[str] | None = None,
         summonees: list[str] | None = None,
         maillist_summonees: list[str] | None = None,
         auth: YandexAuth | None = None,
@@ -2269,6 +2622,7 @@ class TrackerClient(
             "project",
             entity_id,
             text=text,
+            attachment_ids=attachment_ids,
             summonees=summonees,
             maillist_summonees=maillist_summonees,
             auth=auth,
@@ -2280,6 +2634,7 @@ class TrackerClient(
         comment_id: int,
         *,
         text: str,
+        attachment_ids: list[str] | None = None,
         summonees: list[str] | None = None,
         maillist_summonees: list[str] | None = None,
         auth: YandexAuth | None = None,
@@ -2289,6 +2644,7 @@ class TrackerClient(
             entity_id,
             comment_id,
             text=text,
+            attachment_ids=attachment_ids,
             summonees=summonees,
             maillist_summonees=maillist_summonees,
             auth=auth,
@@ -2320,6 +2676,7 @@ class TrackerClient(
         entity_id: str,
         *,
         text: str,
+        attachment_ids: list[str] | None = None,
         summonees: list[str] | None = None,
         maillist_summonees: list[str] | None = None,
         auth: YandexAuth | None = None,
@@ -2328,6 +2685,7 @@ class TrackerClient(
             "portfolio",
             entity_id,
             text=text,
+            attachment_ids=attachment_ids,
             summonees=summonees,
             maillist_summonees=maillist_summonees,
             auth=auth,
@@ -2339,6 +2697,7 @@ class TrackerClient(
         comment_id: int,
         *,
         text: str,
+        attachment_ids: list[str] | None = None,
         summonees: list[str] | None = None,
         maillist_summonees: list[str] | None = None,
         auth: YandexAuth | None = None,
@@ -2348,6 +2707,7 @@ class TrackerClient(
             entity_id,
             comment_id,
             text=text,
+            attachment_ids=attachment_ids,
             summonees=summonees,
             maillist_summonees=maillist_summonees,
             auth=auth,
@@ -2379,6 +2739,7 @@ class TrackerClient(
         entity_id: str,
         *,
         text: str,
+        attachment_ids: list[str] | None = None,
         summonees: list[str] | None = None,
         maillist_summonees: list[str] | None = None,
         auth: YandexAuth | None = None,
@@ -2387,6 +2748,7 @@ class TrackerClient(
             "goal",
             entity_id,
             text=text,
+            attachment_ids=attachment_ids,
             summonees=summonees,
             maillist_summonees=maillist_summonees,
             auth=auth,
@@ -2398,6 +2760,7 @@ class TrackerClient(
         comment_id: int,
         *,
         text: str,
+        attachment_ids: list[str] | None = None,
         summonees: list[str] | None = None,
         maillist_summonees: list[str] | None = None,
         auth: YandexAuth | None = None,
@@ -2407,6 +2770,7 @@ class TrackerClient(
             entity_id,
             comment_id,
             text=text,
+            attachment_ids=attachment_ids,
             summonees=summonees,
             maillist_summonees=maillist_summonees,
             auth=auth,

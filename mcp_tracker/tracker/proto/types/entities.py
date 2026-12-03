@@ -13,6 +13,8 @@ from mcp_tracker.tracker.proto.types.mixins import CreatedUpdatedMixin
 from mcp_tracker.tracker.proto.types.pagination import PaginatedResult
 from mcp_tracker.tracker.proto.types.refs import QueueReference, UserReference
 
+EntityType = Literal["project", "portfolio", "goal"]
+
 # Status values for projects and portfolios.
 ProjectPortfolioStatus = Literal[
     "draft",

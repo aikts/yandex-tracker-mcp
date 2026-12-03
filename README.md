@@ -530,6 +530,16 @@ tool does, the columns which name to call:
 - **`links` are added, never replaced**, and the API never returns them: an existing link cannot be read back or removed through this server, and a links-only update is rejected rather than reported as a success Tracker silently ignores.
 - **Not in the default field set:** `checklistItems` (the checklist tools return the whole entity, so ask for them to see the result), `metricItems`, and a goal's `keyResultItems` - the last two are read-only. Goals use their own `entityStatus` values (`draft`, `according_to_plan`, `at_risk`, `blocked`, `achieved`, `partially_achieved`, `not_achieved`, `exceeded`, `cancelled`). Bulk changes are not supported.
 
+For attachment tools, set `entity_type` to `project` for a project, `portfolio` for a portfolio, or `goal` for a goal.
+
+| Tool | What it does | Key arguments |
+| --- | --- | --- |
+| `entity_get_attachments` | List attachments, read one inline, or save it to disk | `entity_type`, `entity_id`, optional `attachment_id` |
+| `entity_delete_attachment` | Delete one attachment from a project, portfolio or goal | `entity_type`, `entity_id`, `attachment_id` |
+| `entity_add_attachment_local` | Attach a local file to the entity and return its attachment list | `entity_type`, `entity_id`, relative `file_path` |
+
+Omit `attachment_id` from `entity_get_attachments` to list files. Pass an ID to read its content through MCP or set `save_to_disk=true` to save it and receive a relative path. Attaching directly to the entity notifies participants by default. To attach a file to a comment, upload it with `attachment_add_temporary_local` and pass its ID in `attachment_ids` when creating or editing the comment.
+
 </details>
 
 <details>
@@ -611,9 +621,9 @@ These four are organization-wide. A queue may accept only some of the values the
 | --- | --- | --- |
 | `issue_get` | One issue by key: the full record, the current `version` included | `issue_id`, `include_description` |
 | `issue_get_url` | The web URL of an issue | `issue_id` |
-| `issue_get_comments` | A page of comments, oldest first; returns `{comments, next_cursor}` | `issue_id`, `cursor`, `per_page`, `fields` |
-| `issue_add_comment` | Add a comment; `summonees` is what notifies a user, an `@login` in the text notifies nobody | `issue_id`, `text`, `summonees`, `maillist_summonees`, `markup_type`, `is_add_to_followers` |
-| `issue_update_comment` | Edit a comment | `issue_id`, `comment_id`, `text`, `summonees`, `maillist_summonees` |
+| `issue_get_comments` | A page of comments with attachment references, oldest first. Returns `{comments, next_cursor}` | `issue_id`, `cursor`, `per_page`, `fields` |
+| `issue_add_comment` | Add a comment with optional attachments; `summonees` is what notifies a user, an `@login` in the text notifies nobody | `issue_id`, `text`, `summonees`, `maillist_summonees`, `markup_type`, `is_add_to_followers` |
+| `issue_update_comment` | Edit a comment and optionally attach files | `issue_id`, `comment_id`, `text`, `summonees`, `maillist_summonees` |
 | `issue_delete_comment` | Delete a comment | `issue_id`, `comment_id` |
 | `issue_get_links` | Links to related, blocking and duplicate issues | `issue_id` |
 | `issue_add_link` | Link two issues | `issue_id`, `relationship`, `issue` |
@@ -622,7 +632,12 @@ These four are organization-wide. A queue may accept only some of the values the
 | `issue_add_worklog` | Log spent time | `issue_id`, `duration` (ISO-8601, `PT1H30M`), `comment`, `start` |
 | `issue_update_worklog` | Edit a worklog entry | `issue_id`, `worklog_id`, `duration`, `comment`, `start` |
 | `issue_delete_worklog` | Delete a worklog entry | `issue_id`, `worklog_id` |
-| `issue_get_attachments` | Attachment metadata | `issue_id`, `fields` |
+| `issue_get_attachments` | Metadata for issue and comment attachments, including `commentId` when present | `issue_id`, `fields` |
+| `issue_get_attachment_content` | Return a small attachment as text, an image or a binary resource | ID from `issue_get_attachments` |
+| `issue_download_attachment_local` | Save an attachment to disk and return its relative path | ID from `issue_get_attachments` |
+| `issue_delete_attachment` | Delete one attachment from an issue | `issue_id`, `attachment_id` |
+| `issue_add_attachment_local` | Upload a file from the configured directory and return its attachment ID. Embed an image in the description as `![name](/ajax/v2/attachments/<id>?inline=true)` | `issue_id`, `file_path`, `filename` |
+| `attachment_add_temporary_local` | Upload a temporary file and return its single-use ID | Relative path and an optional filename |
 | `issue_get_checklist` | The checklist, with the item ids the write tools need | `issue_id` |
 | `issue_add_checklist_items` | Append items in order, creating the checklist if there is none | `issue_id`, `items` (`text`, `checked`, `assignee`, `deadline`) |
 | `issue_update_checklist_item` | Change one item; the fields you omit keep their value | `issue_id`, `checklist_item_id`, `text`, `checked`, `assignee`, `deadline`, `clear_assignee`, `clear_deadline` |
@@ -639,7 +654,11 @@ These four are organization-wide. A queue may accept only some of the values the
 - **Reference fields take the same values on create and on update:** an object with `id` and/or `key`, or - for `type`, `priority` and `parent` - the bare key or id. `components` take `{"id": ...}` or `{"name": ...}`, and `components` / `followers` replace the current list rather than adding to it. Anything without a dedicated argument goes into the `fields` map, keyed by the field `id` from `queue_get_fields`; an entry there overrides the dedicated argument, and an explicit `null` clears the field.
 - **Transitions are not guessed.** `issue_execute_transition` only takes ids from `issue_get_transitions`, and before `issue_close` read the issue's `type` with `issue_get` and the resolutions valid for that type from `queue_get_metadata` with `expand: ["issueTypesConfig"]` - each type has its own set. Where the client supports elicitation, `issue_move` asks the user to confirm its flags first, and declining aborts the move.
 
-Every tool here respects `TRACKER_LIMIT_QUEUES` and `TRACKER_READ_ONLY_QUEUES`; the ones that write are registered only when `TRACKER_READ_ONLY` is off.
+Issue operations apply the configured queue restrictions. `attachment_add_temporary_local` uploads the file to the Tracker organization immediately. Queue restrictions apply when attaching it to an issue or issue comment. Write tools require `TRACKER_READ_ONLY=false`.
+
+For local file setup and remote reads, see [Attachments](#attachments).
+
+Stage each file with `attachment_add_temporary_local` and pass the returned IDs as `attachment_ids` to `issue_create`, `issue_add_comment` or `issue_update_comment`. Supply the queue or issue key when creating the issue or writing the comment. When only attaching a file to an existing comment, pass its current text to the update tool. To retrieve the saved files, use their attachment IDs from `issue_get_comments` or `issue_get_attachments`.
 
 </details>
 
@@ -705,7 +724,7 @@ or
 claude mcp add --transport http yandex-tracker "http://localhost:8000/mcp/?orgId=org_id&"
 ```
 
-You may also skip configuring global `TRACKER_TOKEN` environment variable if you choose to use OAuth 2.0 authentication (see below).
+You may also skip configuring global `TRACKER_TOKEN` environment variable if you use the OAuth 2.0 flow over HTTP (see below).
 
 ### OAuth 2.0 Authentication
 
@@ -745,7 +764,7 @@ MCP_SERVER_PUBLIC_URL=https://your-mcp-server.example.com
 # Optional OAuth settings
 OAUTH_SERVER_URL=https://oauth.yandex.ru  # Default Yandex OAuth server
 
-# When OAuth is enabled, TRACKER_TOKEN becomes optional
+# TRACKER_TOKEN is optional when using the OAuth flow over HTTP
 ```
 
 ##### OAuth Scopes
@@ -1018,6 +1037,15 @@ TRACKER_LIMIT_QUEUES=PROJ1,PROJ2,DEV      # Comma-separated queue keys - allow-l
 TRACKER_READ_ONLY_QUEUES=PROJ2            # Comma-separated queue keys - allowed for reads but reject writes (per-queue read-only)
 TRACKER_ENTITIES_ENABLED=true             # Default: false - Register project/portfolio/goal tools (NOT covered by the queue restrictions above)
 
+# Attachments
+# TRACKER_ATTACHMENTS_DIR=/path/to/attachments  # Shared directory for local file tools
+TRACKER_ATTACHMENT_UPLOAD_ENABLED=false  # Enable local uploads on stdio
+TRACKER_ATTACHMENT_UPLOAD_TIMEOUT=300  # Default: 300 - Timeout in seconds for one attachment upload
+TRACKER_ATTACHMENT_DOWNLOAD_ENABLED=false  # Save attachments to disk on stdio
+TRACKER_ATTACHMENT_DOWNLOAD_TIMEOUT=300  # Seconds to download a file to disk
+TRACKER_ATTACHMENT_DOWNLOAD_MAX_BYTES=134217728  # Save-to-disk limit (128 MiB)
+TRACKER_ATTACHMENT_INLINE_MAX_BYTES=1048576  # Inline content limit (1 MiB)
+
 # Server Configuration
 HOST=0.0.0.0                              # Default: 0.0.0.0
 PORT=8000                                 # Default: 8000
@@ -1045,6 +1073,21 @@ OAUTH_CLIENT_SECRET=your_oauth_secret     # Required when OAuth enabled
 MCP_SERVER_PUBLIC_URL=https://your.server.com  # Required when OAuth enabled
 TRACKER_READ_ONLY=true                    # Default: false - Disable all write tools for the whole instance
 ```
+
+### Attachments
+
+**Locally and remotely** (`stdio`, `streamable-http`, or `sse`), use `issue_get_attachments` to list files and `issue_get_attachment_content` to read one in the MCP response. For projects, portfolios and goals, enable `TRACKER_ENTITIES_ENABLED=true` and call `entity_get_attachments` with an `attachment_id` to read a file. Inline reads work in read-only mode with both local file flags off. `TRACKER_ATTACHMENT_INLINE_MAX_BYTES` defaults to 1 MiB. Display of binary resources depends on the MCP client.
+
+With writes enabled, `issue_delete_attachment` and `entity_delete_attachment` delete a file from Tracker over any transport. To remove a file from an issue comment, pass `attachment_id` and `issue_id`. For a project, portfolio or goal comment, pass `attachment_id`, `entity_type` and `entity_id`. The comment text is preserved.
+
+**Local only** (`TRANSPORT=stdio`, `TRACKER_READ_ONLY=false`). Set Tracker credentials in the server environment and point `TRACKER_ATTACHMENTS_DIR` to an existing absolute directory. Paths passed to or returned by tools are relative to that directory. Both flags below default to `false`.
+
+| Operation | Enable with | Limits per file |
+| --- | --- | --- |
+| Upload from the directory with `issue_add_attachment_local`, `entity_add_attachment_local` or `attachment_add_temporary_local` | `TRACKER_ATTACHMENT_UPLOAD_ENABLED=true` | 128 MiB maximum. `TRACKER_ATTACHMENT_UPLOAD_TIMEOUT` defaults to 300 s. |
+| Save to the directory with `issue_download_attachment_local` or `entity_get_attachments` with `save_to_disk=true` | `TRACKER_ATTACHMENT_DOWNLOAD_ENABLED=true` | `TRACKER_ATTACHMENT_DOWNLOAD_MAX_BYTES` defaults to 128 MiB and `TRACKER_ATTACHMENT_DOWNLOAD_TIMEOUT` to 300 s. |
+
+On POSIX, saving requires a filesystem that supports hard links. In Docker, use the directory path inside the container and mount it writable for downloads.
 
 ### Queue Access Control
 

@@ -4,11 +4,17 @@ from typing import Annotated, Any
 
 from mcp.server import FastMCP
 from mcp.server.fastmcp import Context
-from mcp.types import ToolAnnotations
+from mcp.types import (
+    EmbeddedResource,
+    ImageContent,
+    TextContent,
+    ToolAnnotations,
+)
 from pydantic import Field
 
 from mcp_tracker.mcp.context import AppContext
 from mcp_tracker.mcp.params import (
+    AttachmentID,
     CommentsCursorParam,
     CursorPerPageParam,
     IssueID,
@@ -18,9 +24,14 @@ from mcp_tracker.mcp.params import (
     YTQuery,
 )
 from mcp_tracker.mcp.tools._access import check_issue_access
+from mcp_tracker.mcp.tools._attachment_content import read_attachment_content
 from mcp_tracker.mcp.utils import get_yandex_auth, set_non_needed_fields_null
 from mcp_tracker.settings import Settings
+from mcp_tracker.tracker.custom.issue_attachment_paths import (
+    validate_attachment_issue_key,
+)
 from mcp_tracker.tracker.proto.types.issues import (
+    ATTACHMENT_FIELD_NAMES,
     AttachmentFieldsEnum,
     ChangelogPage,
     ChecklistItem,
@@ -233,7 +244,7 @@ def register_issue_read_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
 
     @mcp.tool(
         title="Get Issue Attachments",
-        description="Get attachments of a Yandex Tracker issue by its id",
+        description="List files already attached to a Yandex Tracker issue and its comments (вложения задачи).",
         annotations=ToolAnnotations(readOnlyHint=True),
     )
     async def issue_get_attachments(
@@ -257,9 +268,36 @@ def register_issue_read_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         )
 
         if fields is not None:
-            set_non_needed_fields_null(attachments, {f.name for f in fields})
+            set_non_needed_fields_null(
+                attachments, {ATTACHMENT_FIELD_NAMES[f.value] for f in fields}
+            )
 
         return attachments
+
+    @mcp.tool(
+        title="Get Issue Attachment Content",
+        description="Read a Yandex Tracker issue attachment (вложение задачи) as an image, "
+        "text or binary resource. Refuses files over TRACKER_ATTACHMENT_INLINE_MAX_BYTES.",
+        annotations=ToolAnnotations(readOnlyHint=True),
+        structured_output=False,
+    )
+    async def issue_get_attachment_content(
+        ctx: Context[Any, AppContext],
+        issue_id: IssueID,
+        attachment_id: AttachmentID,
+    ) -> list[TextContent | ImageContent | EmbeddedResource]:
+        validate_attachment_issue_key(issue_id)
+        check_issue_access(settings, issue_id)
+
+        return await read_attachment_content(
+            ctx.request_context.lifespan_context.issues.issue_open_attachment(
+                issue_id,
+                attachment_id,
+                max_bytes=settings.tracker_attachment_inline_max_bytes,
+                auth=get_yandex_auth(ctx),
+            ),
+            resource_uri=f"tracker://issues/{issue_id}/attachments/{attachment_id}",
+        )
 
     @mcp.tool(
         title="Get Issue Checklist",
