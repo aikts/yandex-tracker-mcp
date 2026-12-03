@@ -451,22 +451,7 @@ class TestServiceAccountStore:
     async def test_refresher_uses_retry_interval_on_error(
         self, mock_settings: ServiceAccountSettings, mocker: MockerFixture
     ) -> None:
-        mock_sdk_class = mocker.patch(
-            "mcp_tracker.tracker.custom.client.yandexcloud.SDK"
-        )
-        mock_sdk = mocker.Mock()
-        mock_sdk.client.return_value = mocker.Mock()
-        mock_sdk_class.return_value = mock_sdk
-
-        # Track sleep calls to verify interval usage
-        sleep_intervals: list[float] = []
-        original_sleep = asyncio.sleep
-
-        async def mock_sleep(delay: float) -> None:
-            sleep_intervals.append(delay)
-            await original_sleep(0.001)
-
-        mocker.patch("asyncio.sleep", mock_sleep)
+        mocker.patch("mcp_tracker.tracker.custom.client.yandexcloud.SDK")
         mocker.patch("mcp_tracker.tracker.custom.client.random.random", return_value=0)
 
         refresh_interval = 1.0
@@ -476,34 +461,28 @@ class TestServiceAccountStore:
             refresh_interval=refresh_interval,
             retry_interval=retry_interval,
         )
+        mocker.patch.object(
+            store,
+            "get_iam_token",
+            side_effect=[
+                RuntimeError("Network error"),
+                RuntimeError("Network error"),
+                "token",
+            ],
+        )
+        # Stop the loop after it chooses the interval following the successful refresh.
+        sleep = mocker.patch(
+            "asyncio.sleep", side_effect=[None, None, asyncio.CancelledError()]
+        )
 
-        call_count = 0
+        with pytest.raises(asyncio.CancelledError):
+            await store._refresher()
 
-        async def mock_get_iam_token(*, force_refresh: bool = False) -> str:
-            nonlocal call_count
-            call_count += 1
-            if call_count <= 2:
-                raise RuntimeError("Network error")
-            return "token"
-
-        mocker.patch.object(store, "get_iam_token", mock_get_iam_token)
-
-        await store.prepare()
-
-        # Allow the refresher to run a few times
-        await original_sleep(0.02)
-
-        await store.close()
-
-        # Verify sleep intervals: first two should be retry_interval (errors),
-        # third should be refresh_interval (success)
-        assert len(sleep_intervals) >= 2
-        # First two calls failed, so retry_interval should be used
-        assert sleep_intervals[0] == retry_interval
-        assert sleep_intervals[1] == retry_interval
-        # Third call succeeded, so refresh_interval should be used
-        if len(sleep_intervals) >= 3:
-            assert sleep_intervals[2] == refresh_interval
+        assert sleep.await_args_list == [
+            mocker.call(retry_interval),
+            mocker.call(retry_interval),
+            mocker.call(refresh_interval),
+        ]
 
     async def test_refresher_uses_configured_interval(
         self, mock_settings: ServiceAccountSettings, mocker: MockerFixture
