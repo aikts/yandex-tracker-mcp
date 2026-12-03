@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
-- **`issue_create` and `issue_update` took no `deadline`**, and an argument the tool does not declare is dropped without an error, so the issue came back without one; both now accept it as a date
+- **`issue_create` and `issue_update` took no `deadline`**, and an argument the tool does not declare is dropped without an error, so the issue came back without one; both now accept it as a date ([#61](https://github.com/aikts/yandex-tracker-mcp/pull/61))
 
 ## [0.10.0] - 2026-09-06
 
