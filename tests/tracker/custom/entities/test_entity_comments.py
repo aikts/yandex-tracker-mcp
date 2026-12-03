@@ -40,6 +40,7 @@ class TestEntityGetComments:
         self, tracker_client: TrackerClient, entity_type: str, entity_id: str
     ) -> None:
         comment_data = _comment_data(entity_type, entity_id)
+        comment_data["attachments"] = [{"id": "17", "display": "report.txt"}]
         capture = RequestCapture(
             payload={"comments": [comment_data], "hasNext": False, "hasPrev": False}
         )
@@ -61,9 +62,11 @@ class TestEntityGetComments:
             assert len(result.comments) == 1
             assert isinstance(result.comments[0], IssueComment)
             assert result.comments[0].text == f"Comment on {entity_type}"
+            assert result.comments[0].attachments is not None
+            assert result.comments[0].attachments[0].id == "17"
 
         capture.assert_called_once()
-        capture.last_request.assert_params({"perPage": 50})
+        capture.last_request.assert_params({"perPage": 50, "expand": "attachments"})
         assert "from" not in (capture.last_request.params or {})
 
     @pytest.mark.parametrize("entity_type,entity_id", ENTITY_TYPES)
@@ -87,7 +90,9 @@ class TestEntityGetComments:
             await method(entity_id, per_page=10, cursor="42")
 
         capture.assert_called_once()
-        capture.last_request.assert_params({"perPage": 10, "from": "42"})
+        capture.last_request.assert_params(
+            {"perPage": 10, "from": "42", "expand": "attachments"}
+        )
 
     @pytest.mark.parametrize("entity_type,entity_id", ENTITY_TYPES)
     async def test_next_cursor_is_last_comment_long_id_when_has_next(
@@ -204,6 +209,7 @@ class TestEntityAddComment:
             await method(
                 entity_id,
                 text="Ping",
+                attachment_ids=["temp-1"],
                 summonees=["user123"],
                 maillist_summonees=["team@example.com"],
             )
@@ -212,6 +218,7 @@ class TestEntityAddComment:
         capture.last_request.assert_json_body(
             {
                 "text": "Ping",
+                "attachmentIds": ["temp-1"],
                 "summonees": ["user123"],
                 "maillistSummonees": ["team@example.com"],
             }
@@ -237,13 +244,17 @@ class TestEntityUpdateComment:
             )
 
             method = getattr(tracker_client, f"{entity_type}_update_comment")
-            result = await method(entity_id, 1, text="Updated text")
+            result = await method(
+                entity_id, 1, text="Updated text", attachment_ids=["temp-2"]
+            )
 
             assert isinstance(result, IssueComment)
             assert result.text == "Updated text"
 
         capture.assert_called_once()
-        capture.last_request.assert_json_body({"text": "Updated text"})
+        capture.last_request.assert_json_body(
+            {"text": "Updated text", "attachmentIds": ["temp-2"]}
+        )
 
 
 class TestEntityDeleteComment:

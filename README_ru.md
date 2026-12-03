@@ -527,6 +527,16 @@ claude mcp add yandex-tracker docker "run --rm -i -e TRACKER_TOKEN=ваш_ток
 - **`links` только добавляются, а не заменяются**, и API их никогда не возвращает: прочитать или удалить существующую связь через этот сервер нельзя, а изменение, состоящее только из `links`, отклоняется — вместо того чтобы отчитаться об успехе, который Трекер молча проигнорировал.
 - **Не входит в набор полей по умолчанию:** `checklistItems` (инструменты чек-листа возвращают сущность целиком, так что запрашивайте их, чтобы увидеть результат), `metricItems` и ключевые результаты цели `keyResultItems` — последние два доступны только на чтение. У целей свой набор значений `entityStatus` (`draft`, `according_to_plan`, `at_risk`, `blocked`, `achieved`, `partially_achieved`, `not_achieved`, `exceeded`, `cancelled`). Массовые изменения не поддерживаются.
 
+Для работы с вложениями передайте в `entity_type` значение `project` для проекта, `portfolio` для портфеля или `goal` для цели.
+
+| Инструмент | Что делает | Ключевые аргументы |
+| --- | --- | --- |
+| `entity_get_attachments` | Список вложений, содержимое файла или сохранение на диск | `entity_type`, `entity_id`, необязательный `attachment_id` |
+| `entity_delete_attachment` | Удалить одно вложение проекта, портфеля или цели | `entity_type`, `entity_id`, `attachment_id` |
+| `entity_add_attachment_local` | Прикрепить локальный файл к сущности и вернуть её список вложений | `entity_type`, `entity_id`, относительный `file_path` |
+
+В `entity_get_attachments` без `attachment_id` возвращается список. С ID возвращается содержимое через MCP, а с `save_to_disk=true` — относительный путь к файлу на диске. Прикрепление к сущности по умолчанию уведомляет её участников. Для комментария загрузите файл через `attachment_add_temporary_local` и передайте полученный ID в `attachment_ids` при создании или редактировании.
+
 </details>
 
 <details>
@@ -608,9 +618,9 @@ claude mcp add yandex-tracker docker "run --rm -i -e TRACKER_TOKEN=ваш_ток
 | --- | --- | --- |
 | `issue_get` | Одна задача по ключу: полная запись, включая текущий `version` | `issue_id`, `include_description` |
 | `issue_get_url` | Веб-адрес задачи | `issue_id` |
-| `issue_get_comments` | Страница комментариев, от старых к новым; возвращает `{comments, next_cursor}` | `issue_id`, `cursor`, `per_page`, `fields` |
-| `issue_add_comment` | Добавить комментарий; уведомляет именно `summonees`, а `@login` в тексте не уведомляет никого | `issue_id`, `text`, `summonees`, `maillist_summonees`, `markup_type`, `is_add_to_followers` |
-| `issue_update_comment` | Изменить комментарий | `issue_id`, `comment_id`, `text`, `summonees`, `maillist_summonees` |
+| `issue_get_comments` | Страница комментариев со ссылками на вложения, от старых к новым. Возвращает `{comments, next_cursor}` | `issue_id`, `cursor`, `per_page`, `fields` |
+| `issue_add_comment` | Добавить комментарий с вложениями; уведомляет именно `summonees`, а `@login` в тексте не уведомляет никого | `issue_id`, `text`, `summonees`, `maillist_summonees`, `markup_type`, `is_add_to_followers` |
+| `issue_update_comment` | Изменить комментарий и при необходимости прикрепить файлы | `issue_id`, `comment_id`, `text`, `summonees`, `maillist_summonees` |
 | `issue_delete_comment` | Удалить комментарий | `issue_id`, `comment_id` |
 | `issue_get_links` | Связи со связанными, блокирующими и дублирующими задачами | `issue_id` |
 | `issue_add_link` | Связать две задачи | `issue_id`, `relationship`, `issue` |
@@ -619,7 +629,12 @@ claude mcp add yandex-tracker docker "run --rm -i -e TRACKER_TOKEN=ваш_ток
 | `issue_add_worklog` | Списать время | `issue_id`, `duration` (ISO-8601, `PT1H30M`), `comment`, `start` |
 | `issue_update_worklog` | Изменить запись о времени | `issue_id`, `worklog_id`, `duration`, `comment`, `start` |
 | `issue_delete_worklog` | Удалить запись о времени | `issue_id`, `worklog_id` |
-| `issue_get_attachments` | Метаданные вложений | `issue_id`, `fields` |
+| `issue_get_attachments` | Метаданные файлов задачи и комментариев, включая `commentId` для вложений комментария | `issue_id`, `fields` |
+| `issue_get_attachment_content` | Вернуть небольшое вложение как текст, изображение или бинарный ресурс | ID из `issue_get_attachments` |
+| `issue_download_attachment_local` | Сохранить вложение на диск и вернуть относительный путь | ID из `issue_get_attachments` |
+| `issue_delete_attachment` | Удалить одно вложение задачи | `issue_id`, `attachment_id` |
+| `issue_add_attachment_local` | Загрузить файл из настроенной папки и вернуть ID вложения. Чтобы показать изображение в описании, вставьте `![name](/ajax/v2/attachments/<id>?inline=true)` | `issue_id`, `file_path`, `filename` |
+| `attachment_add_temporary_local` | Загрузить временный файл и вернуть одноразовый ID | Относительный путь и необязательное имя файла |
 | `issue_get_checklist` | Чек-лист вместе с id пунктов, которые нужны инструментам записи | `issue_id` |
 | `issue_add_checklist_items` | Добавить пункты по порядку, создав чек-лист, если его не было | `issue_id`, `items` (`text`, `checked`, `assignee`, `deadline`) |
 | `issue_update_checklist_item` | Изменить один пункт; непереданные поля сохраняют значение | `issue_id`, `checklist_item_id`, `text`, `checked`, `assignee`, `deadline`, `clear_assignee`, `clear_deadline` |
@@ -636,7 +651,11 @@ claude mcp add yandex-tracker docker "run --rm -i -e TRACKER_TOKEN=ваш_ток
 - **Ссылочные поля принимают одни и те же значения и при создании, и при изменении:** объект с `id` и/или `key`, а для `type`, `priority` и `parent` — ещё и голый ключ или id. `components` принимают `{"id": ...}` или `{"name": ...}`, причём `components` / `followers` заменяют текущий список, а не дополняют его. Всё, для чего нет отдельного аргумента, передаётся в карте `fields` по `id` поля из `queue_get_fields`; запись там перекрывает отдельный аргумент, а явный `null` очищает поле.
 - **Переходы не угадываются.** `issue_execute_transition` принимает только id из `issue_get_transitions`, а перед `issue_close` прочитайте `type` задачи через `issue_get` и допустимые для этого типа резолюции через `queue_get_metadata` с `expand: ["issueTypesConfig"]` — у каждого типа свой набор. Если клиент поддерживает elicitation, `issue_move` сначала просит подтвердить свои флаги, и отказ отменяет перенос.
 
-Все инструменты этого раздела учитывают `TRACKER_LIMIT_QUEUES` и `TRACKER_READ_ONLY_QUEUES`; те, что пишут, регистрируются, только если не задан `TRACKER_READ_ONLY`.
+Для операций с задачей действуют настроенные ограничения по очередям. `attachment_add_temporary_local` сразу загружает файл в организацию Трекера. Очередь проверяется при прикреплении файла к задаче или её комментарию. Для записи требуется `TRACKER_READ_ONLY=false`.
+
+Настройки папки и чтение файлов при удалённом подключении описаны в разделе [«Вложения»](#вложения).
+
+Загрузите каждый файл через `attachment_add_temporary_local` и передайте полученные ID в `attachment_ids` при вызове `issue_create`, `issue_add_comment` или `issue_update_comment`. Очередь или ключ задачи передаются при создании задачи или записи комментария. Если нужно только добавить файл к существующему комментарию, передайте его текущий текст. Чтобы скачать уже прикреплённые файлы, возьмите их ID из `issue_get_comments` или `issue_get_attachments`.
 
 </details>
 
@@ -702,7 +721,7 @@ claude mcp add --transport http yandex-tracker "http://localhost:8000/mcp/?cloud
 claude mcp add --transport http yandex-tracker "http://localhost:8000/mcp/?orgId=org_id&"
 ```
 
-Вы также можете пропустить настройку глобальной переменной окружения `TRACKER_TOKEN`, если выберете использование OAuth 2.0 аутентификации (см. ниже).
+Вы также можете пропустить настройку глобальной переменной окружения `TRACKER_TOKEN`, если используете OAuth 2.0 через HTTP (см. ниже).
 
 ### OAuth 2.0 аутентификация
 
@@ -742,7 +761,7 @@ MCP_SERVER_PUBLIC_URL=https://ваш-mcp-сервер.example.com
 # Опциональные настройки OAuth
 OAUTH_SERVER_URL=https://oauth.yandex.ru  # OAuth сервер Яндекса по умолчанию
 
-# Когда OAuth включен, TRACKER_TOKEN становится опциональным
+# TRACKER_TOKEN необязателен при использовании OAuth через HTTP
 ```
 
 ##### OAuth scopes
@@ -1015,6 +1034,15 @@ TRACKER_LIMIT_QUEUES=PROJ1,PROJ2,DEV      # Ключи очередей чере
 TRACKER_READ_ONLY_QUEUES=PROJ2            # Ключи очередей через запятую - доступны для чтения, но запись отклоняется (режим только для чтения по очередям)
 TRACKER_ENTITIES_ENABLED=true             # По умолчанию: false - регистрировать инструменты проектов/портфелей/целей (НЕ подчиняются ограничениям по очередям выше)
 
+# Вложения
+# TRACKER_ATTACHMENTS_DIR=/path/to/attachments  # Общая папка для локальных операций
+TRACKER_ATTACHMENT_UPLOAD_ENABLED=false  # Включить локальную загрузку при stdio
+TRACKER_ATTACHMENT_UPLOAD_TIMEOUT=300  # По умолчанию: 300 - Таймаут загрузки одного вложения, в секундах
+TRACKER_ATTACHMENT_DOWNLOAD_ENABLED=false  # Сохранять вложения на диск при stdio
+TRACKER_ATTACHMENT_DOWNLOAD_TIMEOUT=300  # Таймаут скачивания файла на диск в секундах
+TRACKER_ATTACHMENT_DOWNLOAD_MAX_BYTES=134217728  # Лимит сохранения на диск (128 МиБ)
+TRACKER_ATTACHMENT_INLINE_MAX_BYTES=1048576  # Лимит выдачи содержимого (1 МиБ)
+
 # Конфигурация сервера
 HOST=0.0.0.0                              # По умолчанию: 0.0.0.0
 PORT=8000                                 # По умолчанию: 8000
@@ -1042,6 +1070,21 @@ OAUTH_CLIENT_SECRET=ваш_oauth_secret     # Обязательно когда 
 MCP_SERVER_PUBLIC_URL=https://ваш.сервер.com  # Обязательно когда OAuth включен
 TRACKER_READ_ONLY=true                    # По умолчанию: false - Отключить все инструменты записи для всего инстанса
 ```
+
+### Вложения
+
+**Локально и удалённо** (`stdio`, `streamable-http` или `sse`) список файлов задачи возвращает `issue_get_attachments`, а содержимое файла прямо в ответе MCP — `issue_get_attachment_content`. Для проектов, портфелей и целей включите `TRACKER_ENTITIES_ENABLED=true` и передайте `attachment_id` в `entity_get_attachments`. Такое чтение работает в режиме только для чтения с выключенными флагами локальных операций. Лимит `TRACKER_ATTACHMENT_INLINE_MAX_BYTES` по умолчанию — 1 МиБ. Отображение бинарных ресурсов зависит от MCP-клиента.
+
+При включённой записи `issue_delete_attachment` и `entity_delete_attachment` удаляют файл из Трекера через любой транспорт. Для вложения в комментарии задачи передайте `attachment_id` и `issue_id`. Для комментария проекта, портфеля или цели передайте `attachment_id`, `entity_type` и `entity_id`. Текст комментария сохранится.
+
+**Только локально** (`TRANSPORT=stdio`, `TRACKER_READ_ONLY=false`). Задайте учётные данные Трекера в окружении сервера и укажите в `TRACKER_ATTACHMENTS_DIR` абсолютный путь к существующей папке. Инструменты принимают и возвращают пути относительно неё. Оба флага ниже по умолчанию выключены.
+
+| Операция | Как включить | Ограничения на один файл |
+| --- | --- | --- |
+| Загрузить файл из папки в Трекер через `issue_add_attachment_local`, `entity_add_attachment_local` или `attachment_add_temporary_local` | `TRACKER_ATTACHMENT_UPLOAD_ENABLED=true` | Максимум 128 МиБ. `TRACKER_ATTACHMENT_UPLOAD_TIMEOUT` по умолчанию — 300 с. |
+| Сохранить файл в папку через `issue_download_attachment_local` или `entity_get_attachments` с `save_to_disk=true` | `TRACKER_ATTACHMENT_DOWNLOAD_ENABLED=true` | `TRACKER_ATTACHMENT_DOWNLOAD_MAX_BYTES` по умолчанию — 128 МиБ, `TRACKER_ATTACHMENT_DOWNLOAD_TIMEOUT` — 300 с. |
+
+На POSIX для сохранения нужна файловая система с поддержкой жёстких ссылок. В Docker укажите путь внутри контейнера и смонтируйте папку с правом записи для скачивания.
 
 ### Управление доступом к очередям
 

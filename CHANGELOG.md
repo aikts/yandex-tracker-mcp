@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Features
+
+- **`issue_add_attachment_local`** — attach a file from a configured local directory to an issue ([#34](https://github.com/aikts/yandex-tracker-mcp/pull/34))
+  - Enable with `TRACKER_ATTACHMENT_UPLOAD_ENABLED` on `stdio`, set `TRACKER_ATTACHMENTS_DIR`, and pass a relative path
+  - Set the upload time budget with `TRACKER_ATTACHMENT_UPLOAD_TIMEOUT` (default 300 seconds)
+- **`issue_get_attachment_content`** — read an attachment inline as an image, text or binary resource ([#59](https://github.com/aikts/yandex-tracker-mcp/pull/59))
+- **`issue_download_attachment_local`** — opt in to saving attachments under `TRACKER_ATTACHMENTS_DIR` and receiving a relative path ([#33](https://github.com/aikts/yandex-tracker-mcp/pull/33))
+- **Comment attachments** — upload local files for new or existing issue comments and discover which comment owns a file ([#60](https://github.com/aikts/yandex-tracker-mcp/pull/60))
+- **Attachment deletion** — delete individual files from issues, projects, portfolios, goals and their comments ([#60](https://github.com/aikts/yandex-tracker-mcp/pull/60))
+- **Attachments on issue creation** — pass staged file IDs to `issue_create` ([#60](https://github.com/aikts/yandex-tracker-mcp/pull/60))
+- **Project, portfolio and goal attachments** — attach local files to entities and their comments, and read existing attachments inline or on disk ([#60](https://github.com/aikts/yandex-tracker-mcp/pull/60))
+
 ### Bug Fixes
 
 - **`issue_create` and `issue_update` took no `deadline`**, and an argument the tool does not declare is dropped without an error, so the issue came back without one; both now accept it as a date ([#61](https://github.com/aikts/yandex-tracker-mcp/pull/61))

@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -13,12 +14,17 @@ from mcp_tracker.tracker.proto.types.issues import (
     CommentsPage,
     Issue,
     IssueAttachment,
+    IssueAttachmentReference,
     IssueComment,
     IssueLink,
     IssueTransition,
     Worklog,
 )
 from mcp_tracker.tracker.proto.types.refs import IssueReference
+
+
+async def attachment_chunks() -> AsyncIterator[bytes]:
+    yield b"data"
 
 
 class TestCachingIssuesProtocol:
@@ -150,6 +156,47 @@ class TestCachingIssuesProtocol:
         mock_original.issue_get_worklogs.assert_called_once_with("TEST-1", auth=None)
         assert result == mock_original.issue_get_worklogs.return_value
 
+    async def test_comments_include_new_attachments_immediately(
+        self, caching_issues_protocol: Any, mock_original: AsyncMock
+    ) -> None:
+        before = IssueComment.model_construct(id=10, text="Existing comment")
+        after = IssueComment.model_construct(
+            id=10,
+            text=before.text,
+            attachments=[IssueAttachmentReference.model_construct(id="17")],
+        )
+        mock_original.issue_get_comments.side_effect = [
+            CommentsPage(comments=[before]),
+            CommentsPage(comments=[after]),
+        ]
+        mock_original.issue_update_comment.return_value = after
+
+        assert (
+            await caching_issues_protocol.issue_get_comments("TEST-1")
+        ).comments == [before]
+        await caching_issues_protocol.issue_update_comment(
+            "TEST-1", 10, text="Existing comment", attachment_ids=["4159"]
+        )
+        assert (
+            await caching_issues_protocol.issue_get_comments("TEST-1")
+        ).comments == [after]
+        assert mock_original.issue_update_comment.call_args.kwargs[
+            "attachment_ids"
+        ] == ["4159"]
+
+    async def test_issue_delete_attachment_forwards_auth(
+        self,
+        caching_issues_protocol: Any,
+        mock_original: AsyncMock,
+        yandex_auth: YandexAuth,
+    ) -> None:
+        await caching_issues_protocol.issue_delete_attachment(
+            "TEST-1", "17", auth=yandex_auth
+        )
+        mock_original.issue_delete_attachment.assert_awaited_once_with(
+            "TEST-1", "17", auth=yandex_auth
+        )
+
     async def test_issue_get_attachments_calls_original(
         self, caching_issues_protocol: Any, mock_original: AsyncMock
     ) -> None:
@@ -157,6 +204,40 @@ class TestCachingIssuesProtocol:
 
         mock_original.issue_get_attachments.assert_called_once_with("TEST-1", auth=None)
         assert result == mock_original.issue_get_attachments.return_value
+
+    async def test_issue_add_attachment_is_a_passthrough(
+        self,
+        caching_issues_protocol: Any,
+        mock_original: AsyncMock,
+        yandex_auth: YandexAuth,
+    ) -> None:
+        new_attachment = IssueAttachment.model_construct(id="att-1", name="a.png")
+        second_attachment = IssueAttachment.model_construct(id="att-2", name="a.png")
+        mock_original.issue_add_attachment.side_effect = [
+            new_attachment,
+            second_attachment,
+        ]
+        mock_original.issue_get_attachments.side_effect = [[], [new_attachment]]
+        assert await caching_issues_protocol.issue_get_attachments("TEST-1") == []
+
+        first_stream = attachment_chunks()
+        first = await caching_issues_protocol.issue_add_attachment(
+            "TEST-1", content=first_stream, filename="a.png", auth=yandex_auth
+        )
+        assert await caching_issues_protocol.issue_get_attachments("TEST-1") == [
+            new_attachment
+        ]
+
+        second_stream = attachment_chunks()
+        second = await caching_issues_protocol.issue_add_attachment(
+            "TEST-1", content=second_stream, filename="a.png", auth=yandex_auth
+        )
+
+        assert mock_original.issue_add_attachment.await_count == 2
+        mock_original.issue_add_attachment.assert_awaited_with(
+            "TEST-1", content=second_stream, filename="a.png", auth=yandex_auth
+        )
+        assert (first.id, second.id) == ("att-1", "att-2")
 
     async def test_issues_count_calls_original(
         self,
@@ -311,6 +392,7 @@ class TestCachingIssuesProtocol:
             tags=None,
             deadline=None,
             project=None,
+            attachment_ids=None,
             fields=None,
             auth=yandex_auth,
         )
@@ -336,6 +418,7 @@ class TestCachingIssuesProtocol:
             tags=None,
             deadline=None,
             project=None,
+            attachment_ids=None,
             fields=None,
             auth=None,
         )

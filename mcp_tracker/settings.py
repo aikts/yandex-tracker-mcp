@@ -1,9 +1,10 @@
 from collections.abc import Iterable
-from typing import Annotated, Any, Literal
+from pathlib import Path
+from typing import Annotated, Any, Literal, Self
 
 from aiocache import Cache
 from aiocache.serializers import PickleSerializer
-from pydantic import AnyHttpUrl, field_validator, model_validator
+from pydantic import AnyHttpUrl, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -13,6 +14,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         str_strip_whitespace=True,
         extra="ignore",
+        hide_input_in_errors=True,
     )
 
     host: str = "0.0.0.0"
@@ -35,6 +37,20 @@ class Settings(BaseSettings):
     # Project/portfolio/goal tools are opt-in: they add a large tool manifest and
     # are not subject to the queue restrictions (an entity has no single queue).
     tracker_entities_enabled: bool = False
+
+    # Attachments
+    tracker_attachments_dir: Path | None = Field(default=None, repr=False, exclude=True)
+    tracker_attachment_upload_enabled: bool = False
+    # Uploads have a separate budget because the request includes streaming the file.
+    tracker_attachment_upload_timeout: float = Field(
+        default=300.0, gt=0, allow_inf_nan=False
+    )
+    tracker_attachment_download_enabled: bool = False
+    tracker_attachment_download_timeout: float = Field(
+        default=300.0, gt=0, allow_inf_nan=False
+    )
+    tracker_attachment_download_max_bytes: int = Field(default=128 * 1024 * 1024, gt=0)
+    tracker_attachment_inline_max_bytes: int = Field(default=1024 * 1024, gt=0)
 
     tracker_sa_key_id: str | None = None
     tracker_sa_service_account_id: str | None = None
@@ -75,22 +91,70 @@ class Settings(BaseSettings):
             if not self.mcp_server_public_url:
                 raise ValueError("server_url must be set when oauth_enabled is True")
 
-        else:
-            if not self.tracker_token and not self.tracker_iam_token:
-                if self.tracker_sa_key_id is None:
-                    raise ValueError(
-                        "tracker_token or tracker_iam_token or tracker_sa_* must be set when oauth_enabled is False"
-                    )
-                else:
-                    if (
-                        self.tracker_sa_service_account_id is None
-                        or self.tracker_sa_private_key is None
-                    ):
-                        raise ValueError(
-                            "tracker_sa_key_id, tracker_sa_service_account_id and tracker_sa_private_key must be set when configuring service account access"
-                        )
+        local_files = (
+            self.transport == "stdio"
+            and not self.tracker_read_only
+            and (
+                self.tracker_attachment_upload_enabled
+                or self.tracker_attachment_download_enabled
+            )
+        )
+        service_account_ready = all(
+            (
+                self.tracker_sa_key_id,
+                self.tracker_sa_service_account_id,
+                self.tracker_sa_private_key,
+            )
+        )
+        if (not self.oauth_enabled or local_files) and not (
+            self.tracker_token or self.tracker_iam_token or service_account_ready
+        ):
+            raise ValueError(
+                "Tracker credentials are required: set TRACKER_TOKEN, TRACKER_IAM_TOKEN "
+                "or complete TRACKER_SA_* credentials."
+            )
+        if local_files and bool(self.tracker_org_id) == bool(self.tracker_cloud_org_id):
+            raise ValueError(
+                "Local attachment tools require exactly one of TRACKER_ORG_ID and TRACKER_CLOUD_ORG_ID."
+            )
 
         return self
+
+    @field_validator("tracker_attachments_dir", mode="before")
+    @classmethod
+    def empty_attachments_dir(cls, value: Any) -> Any:
+        return None if value == "" else value
+
+    @model_validator(mode="after")
+    def validate_local_attachments(self) -> Self:
+        if not (
+            self.tracker_attachment_upload_enabled
+            or self.tracker_attachment_download_enabled
+        ):
+            return self
+
+        if self.transport != "stdio":
+            raise ValueError(
+                "Local attachment tools (TRACKER_ATTACHMENT_UPLOAD_ENABLED or "
+                "TRACKER_ATTACHMENT_DOWNLOAD_ENABLED) require TRANSPORT=stdio "
+                f"(got TRANSPORT={self.transport})."
+            )
+
+        try:
+            root = self.tracker_attachments_dir
+            if root is not None:
+                root = root.expanduser()
+                if root.is_absolute():
+                    root = root.resolve(strict=True)
+                    if root.is_dir():
+                        self.tracker_attachments_dir = root
+                        return self
+        except (OSError, RuntimeError, ValueError):
+            pass
+
+        raise ValueError(
+            "TRACKER_ATTACHMENTS_DIR must name an existing absolute directory."
+        )
 
     @field_validator("tracker_limit_queues", "tracker_read_only_queues", mode="before")
     @classmethod

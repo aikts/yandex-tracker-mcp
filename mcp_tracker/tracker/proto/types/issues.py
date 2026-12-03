@@ -4,12 +4,13 @@ from typing import Any, Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
+from mcp_tracker.tracker.proto.types.attachments import Attachment
 from mcp_tracker.tracker.proto.types.base import (
     BaseTrackerEntity,
     NoneExcludedField,
     none_excluder,
 )
-from mcp_tracker.tracker.proto.types.mixins import CreatedMixin, CreatedUpdatedMixin
+from mcp_tracker.tracker.proto.types.mixins import CreatedUpdatedMixin
 from mcp_tracker.tracker.proto.types.refs import (
     BaseReference,
     ComponentReference,
@@ -110,6 +111,11 @@ class MaillistReference(BaseReference):
     display: str | None = None
 
 
+class IssueAttachmentReference(BaseTrackerEntity):
+    id: str
+    display: str | None = NoneExcludedField
+
+
 class IssueComment(CreatedUpdatedMixin, BaseTrackerEntity):
     id: int
     long_id: str | None = Field(
@@ -120,6 +126,7 @@ class IssueComment(CreatedUpdatedMixin, BaseTrackerEntity):
     )
     text: str | None = NoneExcludedField
     transport: str | None = NoneExcludedField
+    attachments: list[IssueAttachmentReference] | None = NoneExcludedField
     text_html: str | None = Field(
         None,
         validation_alias=AliasChoices("textHtml", "text_html"),
@@ -188,23 +195,23 @@ WorklogFieldsEnum = Enum(  # type: ignore[misc]
 )
 
 
-class IssueAttachment(CreatedMixin, BaseTrackerEntity):
-    id: str
-    name: str
-    content: str | None = NoneExcludedField
-    size: int | None = NoneExcludedField
-    mimetype: str | None = Field(
+class IssueAttachment(Attachment):
+    comment_id: str | None = Field(
         None,
-        validation_alias=AliasChoices("mimeType", "mimetype"),
-        serialization_alias="mimeType",
+        validation_alias=AliasChoices("commentId", "comment_id"),
+        serialization_alias="commentId",
         exclude_if=none_excluder,
     )
-    metadata: dict[str, str] | None = NoneExcludedField
 
 
+ATTACHMENT_FIELD_NAMES = {
+    spelling: name
+    for name, field in IssueAttachment.model_fields.items()
+    for spelling in (name, field.serialization_alias or name)
+}
 AttachmentFieldsEnum = Enum(  # type: ignore[misc]
     "AttachmentFieldsEnum",
-    {key: key for key in IssueAttachment.model_fields.keys()},
+    {name: name for name in ATTACHMENT_FIELD_NAMES},
 )
 
 

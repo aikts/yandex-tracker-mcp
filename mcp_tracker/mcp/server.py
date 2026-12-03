@@ -19,6 +19,7 @@ from mcp_tracker.mcp.tools import register_all_tools
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.caching.client import make_cached_protocols
 from mcp_tracker.tracker.custom.client import ServiceAccountSettings, TrackerClient
+from mcp_tracker.tracker.proto.attachments import AttachmentsProtocol
 from mcp_tracker.tracker.proto.boards import BoardsProtocol
 from mcp_tracker.tracker.proto.components import ComponentsProtocol
 from mcp_tracker.tracker.proto.entities import EntitiesProtocol
@@ -80,8 +81,10 @@ def make_tracker_lifespan(settings: Settings) -> Lifespan:
             cloud_org_id=settings.tracker_cloud_org_id,
             org_id=settings.tracker_org_id,
             timeout=settings.tracker_api_timeout,
+            upload_timeout=settings.tracker_attachment_upload_timeout,
         )
 
+        attachments: AttachmentsProtocol = tracker
         queues: QueuesProtocol = tracker
         issues: IssueProtocol = tracker
         global_data: GlobalDataProtocol = tracker
@@ -92,6 +95,7 @@ def make_tracker_lifespan(settings: Settings) -> Lifespan:
         components: ComponentsProtocol = tracker
         if settings.tools_cache_enabled:
             cache_collection = make_cached_protocols(settings.cache_kwargs())
+            attachments = cache_collection.attachments(attachments)
             queues = cache_collection.queues(queues)
             issues = cache_collection.issues(issues)
             global_data = cache_collection.global_data(global_data)
@@ -105,6 +109,7 @@ def make_tracker_lifespan(settings: Settings) -> Lifespan:
             await tracker.prepare()
 
             yield AppContext(
+                attachments=attachments,
                 queues=queues,
                 issues=issues,
                 fields=global_data,
@@ -196,9 +201,26 @@ def create_mcp_server(
             ),
         )
 
+    if settings.tracker_attachment_upload_enabled and not settings.tracker_read_only:
+        upload_instructions = (
+            "To attach a named file to an existing issue, call `issue_add_attachment_local` first. "
+            'For example, “залей 2.txt в эту задачу” means pass the current issue key and file_path="2.txt". '
+            "The server opens the supplied relative path in its configured attachment directory. "
+            "Skip workspace searches, shell commands, configuration inspection and attachment listings. "
+            "If the file is missing, ask the user for its path relative to the attachment directory. "
+            "For a new issue or a comment, stage the file with `attachment_add_temporary_local`."
+        )
+        if settings.tracker_entities_enabled:
+            upload_instructions += " For an existing project, portfolio or goal, use `entity_add_attachment_local`."
+    else:
+        upload_instructions = (
+            "Local file uploads are unavailable on this connection. If asked to upload a file, "
+            "report this to the user and skip local filesystem searches."
+        )
+
     server = FastMCP(
         name="Yandex Tracker MCP Server",
-        instructions=instructions,
+        instructions=f"{instructions}\n## Local file uploads\n\n{upload_instructions}",
         host=settings.host,
         port=settings.port,
         lifespan=lifespan,

@@ -85,6 +85,19 @@ class TestIssueCreate:
             }
         )
 
+    async def test_sends_temporary_attachment_ids(
+        self, tracker_client: TrackerClient, created_issue_data: dict[str, Any]
+    ) -> None:
+        capture = RequestCapture(payload=created_issue_data)
+        with aioresponses() as mock:
+            mock.post(
+                "https://api.tracker.yandex.net/v3/issues", callback=capture.callback
+            )
+            await tracker_client.issue_create("TEST", "New", attachment_ids=["4159"])
+        capture.last_request.assert_json_body(
+            {"queue": "TEST", "summary": "New", "attachmentIds": ["4159"]}
+        )
+
     async def test_success_with_description(
         self, tracker_client: TrackerClient, created_issue_data: dict[str, Any]
     ) -> None:

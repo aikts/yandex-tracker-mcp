@@ -39,6 +39,7 @@ from mcp_tracker.mcp.params import (
     PortfolioFieldsParam,
     ProjectPortfolioLinksParam,
     ProjectPortfolioStatusParam,
+    TemporaryAttachmentIDs,
 )
 from mcp_tracker.mcp.utils import get_yandex_auth
 from mcp_tracker.settings import Settings
@@ -166,11 +167,13 @@ def register_portfolio_write_tools(_settings: Settings, mcp: FastMCP[Any]) -> No
         text: EntityCommentTextParam,
         summonees: EntityCommentSummoneesParam = None,
         maillist_summonees: EntityCommentMaillistSummoneesParam = None,
+        attachment_ids: TemporaryAttachmentIDs = None,
     ) -> IssueComment:
         return (
             await ctx.request_context.lifespan_context.entities.portfolio_add_comment(
                 entity_id,
                 text=text,
+                attachment_ids=attachment_ids,
                 summonees=summonees,
                 maillist_summonees=maillist_summonees,
                 auth=get_yandex_auth(ctx),
@@ -190,11 +193,13 @@ def register_portfolio_write_tools(_settings: Settings, mcp: FastMCP[Any]) -> No
         text: EntityCommentTextParam,
         summonees: EntityCommentSummoneesParam = None,
         maillist_summonees: EntityCommentMaillistSummoneesParam = None,
+        attachment_ids: TemporaryAttachmentIDs = None,
     ) -> IssueComment:
         return await ctx.request_context.lifespan_context.entities.portfolio_update_comment(
             entity_id,
             comment_id,
             text=text,
+            attachment_ids=attachment_ids,
             summonees=summonees,
             maillist_summonees=maillist_summonees,
             auth=get_yandex_auth(ctx),

@@ -147,6 +147,7 @@ class TestPortfolioAddComment:
         mock_entities_protocol.portfolio_add_comment.assert_called_once_with(
             "def456",
             text="Hello",
+            attachment_ids=None,
             summonees=["user123"],
             maillist_summonees=None,
             auth=YandexAuth(),
@@ -184,6 +185,7 @@ class TestPortfolioUpdateComment:
             "def456",
             1,
             text="Updated",
+            attachment_ids=None,
             summonees=None,
             maillist_summonees=None,
             auth=YandexAuth(),

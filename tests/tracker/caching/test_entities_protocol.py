@@ -59,6 +59,19 @@ class TestCachingEntitiesProtocol:
         )
         assert result == mock_original.project_get.return_value
 
+    async def test_entity_delete_attachment_forwards_auth(
+        self,
+        caching_entities_protocol: Any,
+        mock_original: AsyncMock,
+        yandex_auth: YandexAuth,
+    ) -> None:
+        await caching_entities_protocol.entity_delete_attachment(
+            "goal", "42", "17", auth=yandex_auth
+        )
+        mock_original.entity_delete_attachment.assert_awaited_once_with(
+            "goal", "42", "17", auth=yandex_auth
+        )
+
     async def test_project_get_calls_original_without_auth(
         self, caching_entities_protocol: Any, mock_original: AsyncMock
     ) -> None:
@@ -400,6 +413,7 @@ class TestCachingEntitiesProtocol:
         getattr(mock_original, f"{prefix}_add_comment").assert_called_once_with(
             "e1",
             text="hi",
+            attachment_ids=None,
             summonees=["u1"],
             maillist_summonees=["team@example.com"],
             auth=yandex_auth,
@@ -423,6 +437,7 @@ class TestCachingEntitiesProtocol:
             "e1",
             2,
             text="updated",
+            attachment_ids=None,
             summonees=None,
             maillist_summonees=None,
             auth=None,

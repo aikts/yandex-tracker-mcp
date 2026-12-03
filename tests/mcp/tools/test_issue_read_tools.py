@@ -1,5 +1,6 @@
 from unittest.mock import AsyncMock
 
+import pytest
 from mcp.client.session import ClientSession
 
 from mcp_tracker.tracker.proto.common import YandexAuth
@@ -487,12 +488,31 @@ class TestIssueGetWorklogs:
 
 
 class TestIssueGetAttachments:
+    @pytest.mark.parametrize("spelling", ["comment_id", "commentId"])
+    async def test_select_comment_id(
+        self,
+        client_session: ClientSession,
+        mock_issues_protocol: AsyncMock,
+        sample_attachments: list[IssueAttachment],
+        spelling: str,
+    ) -> None:
+        sample_attachments[0].comment_id = "123"
+        mock_issues_protocol.issue_get_attachments.return_value = sample_attachments
+        result = await client_session.call_tool(
+            "issue_get_attachments", {"issue_id": "TEST-123", "fields": [spelling]}
+        )
+        assert not result.isError
+        item = get_tool_result_content(result)[0]
+        assert item["commentId"] == "123"
+        assert "content" not in item
+
     async def test_returns_attachments(
         self,
         client_session: ClientSession,
         mock_issues_protocol: AsyncMock,
         sample_attachments: list[IssueAttachment],
     ) -> None:
+        sample_attachments[0].comment_id = "5fa15a24ac894475abcd1234"
         mock_issues_protocol.issue_get_attachments.return_value = sample_attachments
 
         result = await client_session.call_tool(
@@ -505,6 +525,7 @@ class TestIssueGetAttachments:
         assert isinstance(content, list)
         assert len(content) == len(sample_attachments)
         assert content[0]["name"] == sample_attachments[0].name
+        assert content[0]["commentId"] == sample_attachments[0].comment_id
 
     async def test_fields_filters_response(
         self,
