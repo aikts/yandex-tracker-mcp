@@ -652,7 +652,7 @@ These four are organization-wide. A queue may accept only some of the values the
 
 - **`version` goes stale on its own.** Queue triggers and automation run right after `issue_create` and bump it, so the version it returns is routinely already old. Re-read it with `issue_get` immediately before `issue_update`, or omit it to update the latest version unconditionally; a stale one fails with an editing conflict.
 - **Reference fields take the same values on create and on update:** an object with `id` and/or `key`, or - for `type`, `priority` and `parent` - the bare key or id. `components` take `{"id": ...}` or `{"name": ...}`, and `components` / `followers` replace the current list rather than adding to it. Anything without a dedicated argument goes into the `fields` map, keyed by the field `id` from `queue_get_fields`; an entry there overrides the dedicated argument, and an explicit `null` clears the field.
-- **Transitions are not guessed.** `issue_execute_transition` only takes ids from `issue_get_transitions`, and before `issue_close` read the issue's `type` with `issue_get` and the resolutions valid for that type from `queue_get_metadata` with `expand: ["issueTypesConfig"]` - each type has its own set. Where the client supports elicitation, `issue_move` asks the user to confirm its flags first, and declining aborts the move.
+- **Transitions are not guessed.** `issue_execute_transition` only takes ids from `issue_get_transitions`, and before `issue_close` read the issue's `type` with `issue_get` and the resolutions valid for that type from `queue_get_metadata` with `expand: ["issueTypesConfig"]` - each type has its own set. Where the client supports elicitation, `issue_move` asks the user to confirm its flags first, and declining aborts the move; a client that cannot be asked (no form elicitation, or a pre-2026-07-28 client over streamable-http, which has no channel for the question) gets the flags as passed.
 
 Issue operations apply the configured queue restrictions. `attachment_add_temporary_local` uploads the file to the Tracker organization immediately. Queue restrictions apply when attaching it to an issue or issue comment. Write tools require `TRACKER_READ_ONLY=false`.
 
@@ -724,6 +724,10 @@ or
 claude mcp add --transport http yandex-tracker "http://localhost:8000/mcp/?orgId=org_id&"
 ```
 
+Pass either `orgId` or `cloudOrgId` in the MCP connection URL to override the server's organization, including when switching between organization types.
+
+The configuration resource is listed as the `tracker-mcp://configuration{?cloudOrgId,orgId}` template. The plain URI reports the connection's effective organization. An organization in the resource URI takes precedence for that read only.
+
 You may also skip configuring global `TRACKER_TOKEN` environment variable if you use the OAuth 2.0 flow over HTTP (see below).
 
 ### OAuth 2.0 Authentication
@@ -774,6 +778,10 @@ Tracker scopes `tracker:read` and `tracker:write` - or `tracker:read` alone when
 `TRACKER_READ_ONLY=true`, so a read-only instance never asks the user for write access. Setting
 `OAUTH_USE_SCOPES=false` drops scopes from the flow entirely, which is what Yandex Cloud federation
 requires.
+
+##### OAuth Resource Binding
+
+Set `OAUTH_VALIDATE_TOKEN_RESOURCE=true` to require tokens issued for the advertised MCP endpoint. Set `MCP_SERVER_PUBLIC_URL` to the server's public base URL. The advertised resource appends `/mcp` for Streamable HTTP or `/sse` for SSE. Clients must send that resource when authorizing. Refreshes preserve the original resource. Users with an existing grant for a different URL or with no resource must reconnect and authorize again after enabling this setting. The default `false` keeps those grants working during migration.
 
 #### Setting Up Yandex OAuth Application
 
@@ -1064,6 +1072,7 @@ TOOLS_CACHE_REDIS_TTL=3600                # Default: 3600 seconds (1 hour)
 
 # OAuth 2.0 Authentication (optional)
 OAUTH_ENABLED=true                        # Default: false
+OAUTH_VALIDATE_TOKEN_RESOURCE=false      # Optional binding to the MCP endpoint
 OAUTH_STORE=redis                         # Options: memory, redis (default: memory)
 OAUTH_SERVER_URL=https://oauth.yandex.ru  # Default: https://oauth.yandex.ru (use https://auth.yandex.cloud/oauth for federation)
 OAUTH_TOKEN_TYPE=<Bearer|OAuth|<empty>>   # Default: <empty> (required to be Bearer for Yandex Cloud federation)
@@ -1075,6 +1084,8 @@ TRACKER_READ_ONLY=true                    # Default: false - Disable all write t
 ```
 
 ### Attachments
+
+Attachment transfers report byte counts when the client requests progress. On Streamable HTTP, set `MCP_HTTP_JSON_RESPONSE=false` to stream updates and allow clients on MCP 2026-07-28 to cancel a transfer in flight. The default `true` sends a single JSON response.
 
 **Locally and remotely** (`stdio`, `streamable-http`, or `sse`), use `issue_get_attachments` to list files and `issue_get_attachment_content` to read one in the MCP response. For projects, portfolios and goals, enable `TRACKER_ENTITIES_ENABLED=true` and call `entity_get_attachments` with an `attachment_id` to read a file. Inline reads work in read-only mode with both local file flags off. `TRACKER_ATTACHMENT_INLINE_MAX_BYTES` defaults to 1 MiB. Display of binary resources depends on the MCP client.
 
@@ -1088,6 +1099,10 @@ With writes enabled, `issue_delete_attachment` and `entity_delete_attachment` de
 | Save to the directory with `issue_download_attachment_local` or `entity_get_attachments` with `save_to_disk=true` | `TRACKER_ATTACHMENT_DOWNLOAD_ENABLED=true` | `TRACKER_ATTACHMENT_DOWNLOAD_MAX_BYTES` defaults to 128 MiB and `TRACKER_ATTACHMENT_DOWNLOAD_TIMEOUT` to 300 s. |
 
 On POSIX, saving requires a filesystem that supports hard links. In Docker, use the directory path inside the container and mount it writable for downloads.
+
+### Tracing
+
+In the server process environment, set `OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP/HTTP collector base URL, such as `http://otel-collector:4318`, or set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to the full traces URL, including `/v1/traces`. The process exports MCP spans and child spans for requests to Tracker. Tracker spans record the method, HTTP status and error type when available. `OTEL_SERVICE_NAME` defaults to `yandex-tracker-mcp`.
 
 ### Queue Access Control
 

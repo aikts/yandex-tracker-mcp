@@ -7,12 +7,12 @@ something that is not registered.
 """
 
 import re
-from typing import Any
 
 import pytest
-from mcp.server import FastMCP
-from mcp.server.fastmcp.tools import Tool
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.tools import Tool
 
+from mcp_tracker.mcp.context import AppContext
 from mcp_tracker.mcp.params import instructions
 from mcp_tracker.mcp.server import create_mcp_server
 from tests.mcp.conftest import create_test_settings
@@ -52,11 +52,11 @@ def _quoted_names(text: str) -> set[str]:
 
 class TestInstructions:
     @pytest.fixture
-    def tool_names(self, mcp_server: FastMCP[Any]) -> set[str]:
+    def tool_names(self, mcp_server: MCPServer[AppContext]) -> set[str]:
         return {tool.name for tool in mcp_server._tool_manager.list_tools()}
 
     def test_every_named_tool_exists(
-        self, mcp_server: FastMCP[Any], tool_names: set[str]
+        self, mcp_server: MCPServer[AppContext], tool_names: set[str]
     ) -> None:
         named = _quoted_names(mcp_server.instructions or "") - NON_TOOL_NAMES
         assert named, "no tool names quoted in the instructions - the sweep is vacuous"
@@ -81,7 +81,7 @@ class TestInstructions:
         ],
     )
     def test_arguments_the_instructions_promise_exist(
-        self, mcp_server: FastMCP[Any], tool_name: str, argument: str
+        self, mcp_server: MCPServer[AppContext], tool_name: str, argument: str
     ) -> None:
         tools: list[Tool] = mcp_server._tool_manager.list_tools()
         tool = next(t for t in tools if t.name == tool_name)

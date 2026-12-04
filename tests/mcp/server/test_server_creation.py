@@ -1,8 +1,83 @@
+import httpx2
 import pytest
-from mcp.client.session import ClientSession
+from mcp import Client
+from mcp.shared.auth import OAuthToken
+from pydantic import AnyHttpUrl
 
+from mcp_tracker.mcp.context import AppContext
+from mcp_tracker.mcp.oauth.stores.memory import InMemoryOAuthStore
 from mcp_tracker.mcp.server import create_mcp_server
-from tests.mcp.conftest import create_test_settings
+from tests.mcp.conftest import create_test_settings, make_test_lifespan
+from tests.test_release_metadata import VERSION
+
+
+@pytest.mark.parametrize(
+    ("strict", "resource", "expected_status"),
+    [
+        (False, None, 200),
+        (True, None, 401),
+        (True, "http://127.0.0.1:8000/another-mcp", 401),
+        (True, "http://127.0.0.1:8000/mcp", 200),
+    ],
+)
+async def test_http_oauth_resource_binding(
+    mock_app_context: AppContext,
+    monkeypatch: pytest.MonkeyPatch,
+    strict: bool,
+    resource: str | None,
+    expected_status: int,
+) -> None:
+    store = InMemoryOAuthStore()
+    await store.save_oauth_token(
+        OAuthToken.model_construct(access_token="test-token", expires_in=600),
+        "test-client",
+        [],
+        resource,
+    )
+    monkeypatch.setattr("mcp_tracker.mcp.server.InMemoryOAuthStore", lambda: store)
+    settings = create_test_settings().model_copy(
+        update={
+            "transport": "streamable-http",
+            "oauth_enabled": True,
+            "oauth_client_id": "test-client",
+            "oauth_client_secret": "fixture",
+            "oauth_use_scopes": False,
+            "oauth_validate_token_resource": strict,
+            "mcp_server_public_url": AnyHttpUrl("http://127.0.0.1:8000"),
+        }
+    )
+    mcp = create_mcp_server(settings, lifespan=make_test_lifespan(mock_app_context))
+    app = mcp.streamable_http_app(stateless_http=True, json_response=True)
+    async with (
+        app.router.lifespan_context(app),
+        httpx2.AsyncClient(
+            base_url="http://127.0.0.1:8000",
+            transport=httpx2.ASGITransport(app=app),
+        ) as http,
+    ):
+        response = await http.post(
+            "/mcp",
+            headers={
+                "Accept": "application/json, text/event-stream",
+                "Authorization": "Bearer test-token",
+            },
+            json={
+                "jsonrpc": "2.0",
+                "id": 0,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-11-25",
+                    "clientInfo": {"name": "test", "version": "0"},
+                    "capabilities": {},
+                },
+            },
+        )
+        assert response.status_code == expected_status
+        if strict:
+            metadata = await http.get("/.well-known/oauth-protected-resource/mcp")
+            assert metadata.status_code == 200
+            assert metadata.json()["resource"] == "http://127.0.0.1:8000/mcp"
+
 
 # Read-only tool names (35 tools) - always registered
 READ_ONLY_TOOL_NAMES = [
@@ -158,7 +233,7 @@ class TestToolRegistration:
     @pytest.mark.parametrize("tool_name", EXPECTED_TOOL_NAMES)
     async def test_tool_is_registered(
         self,
-        client_session: ClientSession,
+        client_session: Client,
         tool_name: str,
     ) -> None:
         result = await client_session.list_tools()
@@ -173,7 +248,7 @@ class TestReadOnlyModeToolRegistration:
     @pytest.mark.parametrize("tool_name", READ_ONLY_MODE_TOOL_NAMES)
     async def test_read_only_tools_are_registered(
         self,
-        client_session_read_only: ClientSession,
+        client_session_read_only: Client,
         tool_name: str,
     ) -> None:
         """Read-only tools should be registered in read-only mode."""
@@ -187,7 +262,7 @@ class TestReadOnlyModeToolRegistration:
     @pytest.mark.parametrize("tool_name", ALL_WRITE_TOOL_NAMES)
     async def test_write_tools_are_not_registered(
         self,
-        client_session_read_only: ClientSession,
+        client_session_read_only: Client,
         tool_name: str,
     ) -> None:
         """Write tools should NOT be registered in read-only mode."""
@@ -200,7 +275,7 @@ class TestReadOnlyModeToolRegistration:
 
     async def test_correct_tool_count_in_read_only_mode(
         self,
-        client_session_read_only: ClientSession,
+        client_session_read_only: Client,
     ) -> None:
         """Read-only mode should have only read-only tools."""
         result = await client_session_read_only.list_tools()
@@ -212,7 +287,7 @@ class TestReadOnlyModeToolRegistration:
 
     async def test_correct_tool_count_in_normal_mode(
         self,
-        client_session: ClientSession,
+        client_session: Client,
     ) -> None:
         """Normal mode should have all tools (read-only + write)."""
         result = await client_session.list_tools()
@@ -235,7 +310,7 @@ class TestEntityToolRegistration:
     )
     async def test_entity_tools_are_not_registered_by_default(
         self,
-        client_session_entities_disabled: ClientSession,
+        client_session_entities_disabled: Client,
         tool_name: str,
     ) -> None:
         result = await client_session_entities_disabled.list_tools()
@@ -255,7 +330,7 @@ class TestEntityToolRegistration:
     )
     async def test_non_entity_tools_stay_registered(
         self,
-        client_session_entities_disabled: ClientSession,
+        client_session_entities_disabled: Client,
         tool_name: str,
     ) -> None:
         result = await client_session_entities_disabled.list_tools()
@@ -265,7 +340,7 @@ class TestEntityToolRegistration:
 
     async def test_correct_tool_count_with_entities_disabled(
         self,
-        client_session_entities_disabled: ClientSession,
+        client_session_entities_disabled: Client,
     ) -> None:
         result = await client_session_entities_disabled.list_tools()
 
@@ -337,8 +412,8 @@ async def test_attachment_deletion_is_available_over_http_without_local_files(
     settings.tracker_attachments_dir = None
     tools = {tool.name: tool for tool in await create_mcp_server(settings).list_tools()}
     annotations = tools[tool_name].annotations
-    assert annotations is not None and annotations.destructiveHint
-    assert annotations.readOnlyHint is False
+    assert annotations is not None and annotations.destructive_hint
+    assert annotations.read_only_hint is False
 
 
 async def test_local_download_has_its_own_opt_in() -> None:
@@ -360,28 +435,43 @@ async def test_local_download_has_its_own_opt_in() -> None:
 class TestResourceRegistration:
     async def test_configuration_resource_is_registered(
         self,
-        client_session: ClientSession,
+        client_session: Client,
     ) -> None:
-        result = await client_session.list_resources()
+        """The configuration resource is a template (optional query variables),
+        so it is listed under `resources/templates/list`, not `resources/list`."""
+        result = await client_session.list_resource_templates()
 
-        resource_uris = [str(r.uri) for r in result.resources]
-        assert "tracker-mcp://configuration" in resource_uris
+        templates = [t.uri_template for t in result.resource_templates]
+        assert "tracker-mcp://configuration{?cloudOrgId,orgId}" in templates
 
 
 class TestServerConfiguration:
     async def test_server_has_correct_name(
         self,
-        client_session: ClientSession,
+        client_session: Client,
     ) -> None:
-        result = await client_session.initialize()
+        # `Client.__aenter__` already negotiated the connection; on a modern
+        # (2026-07-28) connection the identity arrives as a `_meta` stamp,
+        # which is optional - so `server_info` is `None` for an anonymous
+        # server, and the first assert is what tells that apart from a rename.
+        assert client_session.server_info is not None
+        assert client_session.server_info.name == "Yandex Tracker MCP Server"
 
-        assert result.serverInfo.name == "Yandex Tracker MCP Server"
+    async def test_server_reports_the_package_version(
+        self,
+        client_session: Client,
+    ) -> None:
+        """`serverInfo.version` is read from the installed package metadata and
+        is deliberately empty when that is missing - so a distribution name
+        drifting from `pyproject.toml` would report "" with every test green."""
+        assert client_session.server_info is not None
+        assert client_session.server_info.version == VERSION
 
     async def test_server_has_instructions(
         self,
-        client_session: ClientSession,
+        client_session: Client,
     ) -> None:
-        result = await client_session.initialize()
+        instructions = client_session.instructions
 
-        assert result.instructions is not None
-        assert len(result.instructions) > 0
+        assert instructions is not None
+        assert len(instructions) > 0

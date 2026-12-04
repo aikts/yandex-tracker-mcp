@@ -6,8 +6,8 @@ import re
 from contextlib import AbstractAsyncContextManager
 
 from mcp.types import BlobResourceContents, EmbeddedResource, ImageContent, TextContent
-from pydantic import AnyUrl
 
+from mcp_tracker.mcp.tools._attachment_progress import AttachmentProgress
 from mcp_tracker.tracker.proto.types.attachments import AttachmentDownload
 
 _XML_DECL_ENCODING = re.compile(
@@ -42,11 +42,14 @@ async def read_attachment_content(
     source: AbstractAsyncContextManager[AttachmentDownload],
     *,
     resource_uri: str,
+    progress: AttachmentProgress,
 ) -> list[TextContent | ImageContent | EmbeddedResource]:
     data = bytearray()
     async with source as download:
         async for chunk in download.chunks:
             data.extend(chunk)
+            await progress.update(len(data))
+        await progress.update(len(data), final=True)
 
     mime_type = (
         "image/jpeg" if download.mime_type == "image/jpg" else download.mime_type
@@ -62,7 +65,7 @@ async def read_attachment_content(
         blocks.append(
             ImageContent(
                 type="image",
-                mimeType=mime_type,
+                mime_type=mime_type,
                 data=base64.b64encode(data).decode("ascii"),
             )
         )
@@ -91,8 +94,8 @@ async def read_attachment_content(
         EmbeddedResource(
             type="resource",
             resource=BlobResourceContents(
-                uri=AnyUrl(resource_uri),
-                mimeType=mime_type,
+                uri=resource_uri,
+                mime_type=mime_type,
                 blob=base64.b64encode(data).decode("ascii"),
             ),
         )

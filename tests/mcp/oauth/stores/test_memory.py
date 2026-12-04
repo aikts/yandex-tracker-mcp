@@ -249,6 +249,7 @@ class TestInMemoryOAuthStoreTokens:
         assert refresh_token.token == "test-refresh-token"
         assert refresh_token.client_id == client_id
         assert refresh_token.scopes == scopes
+        assert refresh_token.resource == resource
 
     async def test_save_oauth_token_without_refresh(
         self, memory_store: InMemoryOAuthStore, mocker: MockerFixture

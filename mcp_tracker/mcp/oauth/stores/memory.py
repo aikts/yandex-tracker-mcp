@@ -115,6 +115,7 @@ class InMemoryOAuthStore(OAuthStore):
                 token=token.refresh_token,
                 client_id=client_id,
                 scopes=scopes,
+                resource=resource,
             )
 
             # Map refresh token hash to access token hash for cleanup

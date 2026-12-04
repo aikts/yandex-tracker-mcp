@@ -6,12 +6,14 @@ import yarl
 from mcp.server.auth.provider import (
     AccessToken,
     AuthorizationParams,
+    AuthorizeError,
     OAuthAuthorizationServerProvider,
     RefreshToken,
+    TokenError,
     construct_redirect_uri,
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
-from pydantic import ValidationError
+from pydantic import AnyHttpUrl, ValidationError
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
@@ -38,6 +40,7 @@ class YandexOAuthAuthorizationServerProvider(
         store: OAuthStore,
         scopes: list[str] | None = None,
         use_scopes: bool = True,
+        required_resource: AnyHttpUrl | None = None,
     ):
         self._client_id = client_id
         self._client_secret = client_secret
@@ -46,6 +49,18 @@ class YandexOAuthAuthorizationServerProvider(
         self._store = store
         self._scopes = scopes
         self._use_scopes = use_scopes
+        self._required_resource = required_resource
+
+    def _accepts_resource(self, resource: str | None) -> bool:
+        if self._required_resource is None:
+            return True
+        try:
+            requested = AnyHttpUrl(resource or "")
+        except ValidationError:
+            return False
+        return str(requested).removesuffix("/") == str(
+            self._required_resource
+        ).removesuffix("/")
 
     async def handle_yandex_callback(self, request: Request) -> Response:
         try:
@@ -165,6 +180,11 @@ class YandexOAuthAuthorizationServerProvider(
         Raises:
             AuthorizeError: If the authorization request is invalid.
         """
+        if not self._accepts_resource(params.resource):
+            raise AuthorizeError(
+                "invalid_target", "Request the advertised MCP resource."
+            )
+
         state_id = params.state or secrets.token_hex(16)
 
         redirect_uri = client.validate_redirect_uri(params.redirect_uri)
@@ -232,6 +252,8 @@ class YandexOAuthAuthorizationServerProvider(
             TokenError: If the request is invalid
         """
         # Authorization codes are single-use and removed by get_auth_code
+        if not self._accepts_resource(authorization_code.resource):
+            raise TokenError("invalid_grant", "Authorize again for this MCP resource.")
 
         form = aiohttp.FormData()
         form.add_field("grant_type", "authorization_code")
@@ -296,7 +318,8 @@ class YandexOAuthAuthorizationServerProvider(
         Raises:
             TokenError: If the request is invalid
         """
-        # Get the existing refresh token to retrieve scopes
+        if not self._accepts_resource(refresh_token.resource):
+            raise TokenError("invalid_grant", "Authorize again for this MCP resource.")
 
         form = aiohttp.FormData()
         form.add_field("grant_type", "refresh_token")
@@ -306,7 +329,7 @@ class YandexOAuthAuthorizationServerProvider(
 
         async with aiohttp.ClientSession() as sess:
             async with sess.post(
-                "https://oauth.yandex.ru/token", data=form
+                self._yandex_oauth_issuer / "token", data=form
             ) as response:
                 if response.status != 200:
                     raise ValueError("Failed to refresh token")
@@ -322,7 +345,7 @@ class YandexOAuthAuthorizationServerProvider(
             token=token,
             client_id=client.client_id,
             scopes=refresh_token.scopes,
-            resource=None,
+            resource=refresh_token.resource,
         )
         return token
 

@@ -6,6 +6,7 @@ from mcp_tracker.tracker.custom.client import (
     ServiceAccountStore,
     TrackerClient,
 )
+from mcp_tracker.tracker.custom.errors import TrackerAuthConfigError
 from mcp_tracker.tracker.proto.common import YandexAuth
 
 
@@ -165,7 +166,9 @@ class TestAuthenticationPriority:
             token=None, iam_token=None, service_account=None, org_id="test-org"
         )
 
-        with pytest.raises(ValueError, match="No authentication method provided"):
+        with pytest.raises(
+            TrackerAuthConfigError, match="No authentication method provided"
+        ):
             await client._build_headers()
 
 
@@ -203,6 +206,33 @@ class TestOIDCAuthentication:
 
 
 class TestOrganizationHandling:
+    @pytest.mark.parametrize(
+        ("server_org", "server_cloud", "request_org", "request_cloud", "header"),
+        [
+            ("default", None, None, "override", "X-Cloud-Org-ID"),
+            (None, "default", "override", None, "X-Org-ID"),
+        ],
+    )
+    async def test_request_can_switch_organization_type(
+        self,
+        server_org: str | None,
+        server_cloud: str | None,
+        request_org: str | None,
+        request_cloud: str | None,
+        header: str,
+    ) -> None:
+        client = TrackerClient(
+            token="token", org_id=server_org, cloud_org_id=server_cloud
+        )
+        try:
+            auth = YandexAuth(org_id=request_org, cloud_org_id=request_cloud)
+            assert await client._build_headers(auth) == {
+                "Authorization": "OAuth token",
+                header: "override",
+            }
+        finally:
+            await client.close()
+
     async def test_auth_org_id_overrides_client_org_id(self):
         client = TrackerClient(token="test-token", org_id="client-org")
 
@@ -225,7 +255,8 @@ class TestOrganizationHandling:
         )
 
         with pytest.raises(
-            ValueError, match="Only one of org_id or cloud_org_id should be provided"
+            TrackerAuthConfigError,
+            match="Only one of org_id or cloud_org_id should be provided",
         ):
             await client._build_headers()
 
@@ -237,7 +268,8 @@ class TestOrganizationHandling:
         )
 
         with pytest.raises(
-            ValueError, match="Only one of org_id or cloud_org_id should be provided"
+            TrackerAuthConfigError,
+            match="Only one of org_id or cloud_org_id should be provided",
         ):
             await client._build_headers(auth)
 
@@ -245,6 +277,7 @@ class TestOrganizationHandling:
         client = TrackerClient(token="test-token")
 
         with pytest.raises(
-            ValueError, match="Either org_id or cloud_org_id must be provided"
+            TrackerAuthConfigError,
+            match="Either org_id or cloud_org_id must be provided",
         ):
             await client._build_headers()

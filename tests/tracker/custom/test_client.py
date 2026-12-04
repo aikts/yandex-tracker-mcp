@@ -1,3 +1,6 @@
+import subprocess
+import sys
+
 from aiohttp import ClientSession
 from pytest_mock import MockerFixture
 
@@ -6,6 +9,19 @@ from mcp_tracker.tracker.custom.client import (
     ServiceAccountStore,
     TrackerClient,
 )
+
+
+def test_tracker_client_imports_without_the_server() -> None:
+    script = (
+        "import sys\n"
+        "sys.modules['mcp'] = None\n"
+        "sys.modules['mcp_types'] = None\n"
+        "sys.modules['mcp_tracker.mcp'] = None\n"
+        "sys.modules['mcp_tracker.settings'] = None\n"
+        "sys.modules['mcp_tracker.telemetry'] = None\n"
+        "from mcp_tracker.tracker.custom.client import TrackerClient\n"
+    )
+    subprocess.run([sys.executable, "-c", script], check=True, timeout=15)
 
 
 class TestTrackerClientInit:

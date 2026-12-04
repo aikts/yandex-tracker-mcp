@@ -10,8 +10,12 @@ tasks:
       - task: test
 
   check:
-    desc: Run all quality checks (ruff, format-check, mypy)
-    deps: [ruff-check, format-check, ty, mypy]
+    desc: Run lint, format, import and type checks
+    deps: [ruff-check, format-check, import-check, ty, mypy]
+
+  import-check:
+    desc: Check import boundaries with Import Linter
+    cmd: uv run lint-imports --no-cache --no-logo
 
   mypy:
     desc: Run type checking with mypy

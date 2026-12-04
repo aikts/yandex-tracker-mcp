@@ -1,10 +1,9 @@
 """Queue-related MCP tools (read-only)."""
 
 import asyncio
-from typing import Annotated, Any
+from typing import Annotated
 
-from mcp.server import FastMCP
-from mcp.server.fastmcp import Context
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import ToolAnnotations
 from pydantic import Field
 from starlette.requests import Request
@@ -13,7 +12,7 @@ from mcp_tracker.mcp.context import AppContext
 from mcp_tracker.mcp.params import PageOrAllParam, PerPageParam, QueueID
 from mcp_tracker.mcp.tools._access import check_queue_access, is_queue_allowed
 from mcp_tracker.mcp.tools._pagination import collect_pages
-from mcp_tracker.mcp.utils import get_yandex_auth, set_non_needed_fields_null
+from mcp_tracker.mcp.utils import YandexAuthDependency, set_non_needed_fields_null
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.proto.types.components import Component
 from mcp_tracker.tracker.proto.types.fields import GlobalField
@@ -31,7 +30,7 @@ EXPAND_SECTIONS = frozenset(
 )
 
 
-def register_queue_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
+def register_queue_tools(settings: Settings, mcp: MCPServer[AppContext]) -> None:
     """Register queue-related tools (all read-only)."""
 
     @mcp.tool(
@@ -39,10 +38,11 @@ def register_queue_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         description="Find all Yandex Tracker queues available to the user (a queue is "
         "a project in some sense). `page` defaults to None and fetches ALL pages; pass "
         "a page number only when the result does not fit the context window.",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     async def queues_get_all(
-        ctx: Context[Any, AppContext, Request],
+        ctx: Context[AppContext, Request],
+        auth: YandexAuthDependency,
         fields: Annotated[
             list[QueueFieldsEnum] | None,
             Field(
@@ -66,7 +66,7 @@ def register_queue_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
                 ctx.request_context.lifespan_context.queues.queues_list(
                     per_page=per_page,
                     page=current_page,
-                    auth=get_yandex_auth(ctx),
+                    auth=auth,
                 )
             ),
             page=page,
@@ -83,31 +83,33 @@ def register_queue_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
     @mcp.tool(
         title="Get Queue Tags",
         description="Get all tags for a specific Yandex Tracker queue",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     async def queue_get_tags(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         queue_id: QueueID,
     ) -> list[str]:
         check_queue_access(settings, queue_id)
         return await ctx.request_context.lifespan_context.queues.queues_get_tags(
             queue_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
         title="Get Queue Versions",
         description="Get all versions for a specific Yandex Tracker queue",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     async def queue_get_versions(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         queue_id: QueueID,
     ) -> list[QueueVersion]:
         check_queue_access(settings, queue_id)
         return await ctx.request_context.lifespan_context.queues.queues_get_versions(
             queue_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -116,16 +118,17 @@ def register_queue_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         "Tracker queue with lead, auto-assign flag and `version`. "
         "`queue_get_metadata` with expand=['components'] names them only (id and "
         "name); the id is what `issue_create` / `issue_update` take in `components`.",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     async def queue_get_components(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         queue_id: QueueID,
     ) -> list[Component]:
         check_queue_access(settings, queue_id)
         return await ctx.request_context.lifespan_context.queues.queues_get_components(
             queue_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -135,10 +138,11 @@ def register_queue_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         "mandatory ones. Not the whole registry: system fields such as `parent` or "
         "`estimation` are settable without appearing here, and `get_global_fields` "
         "lists every organization field.",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     async def queue_get_fields(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         queue_id: QueueID,
         include_local_fields: Annotated[
             bool,
@@ -150,7 +154,6 @@ def register_queue_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
     ) -> list[GlobalField]:
         check_queue_access(settings, queue_id)
 
-        auth = get_yandex_auth(ctx)
         queues = ctx.request_context.lifespan_context.queues
 
         if not include_local_fields:
@@ -171,10 +174,11 @@ def register_queue_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         "name, description, default type and priority, plus the sections named in "
         "`expand` (issue types with their resolutions, workflows, team, ...). Use "
         "expand=['issueTypesConfig'] for the resolutions `issue_close` needs.",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     async def queue_get_metadata(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         queue_id: QueueID,
         expand: Annotated[
             list[QueueExpandOption] | None,
@@ -191,7 +195,7 @@ def register_queue_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         queue = await ctx.request_context.lifespan_context.queues.queue_get(
             queue_id,
             expand=expand,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
         # Tracker omits an expand section when the queue has nothing in it, which

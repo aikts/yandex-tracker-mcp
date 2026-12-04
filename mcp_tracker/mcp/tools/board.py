@@ -1,9 +1,8 @@
 """Board and sprint MCP tools (read-only)."""
 
-from typing import Annotated, Any
+from typing import Annotated
 
-from mcp.server import FastMCP
-from mcp.server.fastmcp import Context
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
@@ -15,7 +14,7 @@ from mcp_tracker.mcp.params import (
     CursorPerPageParam,
 )
 from mcp_tracker.mcp.tools._access import check_queue_access
-from mcp_tracker.mcp.utils import get_yandex_auth, set_non_needed_fields_null
+from mcp_tracker.mcp.utils import YandexAuthDependency, set_non_needed_fields_null
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.proto.types.boards import (
     Board,
@@ -78,7 +77,7 @@ def board_queue_keys(board: Board) -> set[str]:
     return keys
 
 
-def register_board_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
+def register_board_tools(settings: Settings, mcp: MCPServer[AppContext]) -> None:
     """Register board and sprint tools (all read-only)."""
 
     @mcp.tool(
@@ -88,10 +87,11 @@ def register_board_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         "on the board's own filter, so boards filtering by something else are missed - "
         "read a few issues with `issues_find` and look at their `boards` field for "
         "those.",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     async def boards_get_all(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         queue: BoardQueueFilter = None,
         fields: BoardFieldsParam = None,
         cursor: BoardCursorParam = None,
@@ -101,7 +101,6 @@ def register_board_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             check_queue_access(settings, queue)
 
         boards_api = ctx.request_context.lifespan_context.boards
-        auth = get_yandex_auth(ctx)
 
         if queue is None:
             boards = await boards_api.boards_list(
@@ -145,16 +144,17 @@ def register_board_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         "with its settings, columns, the field issues are estimated by and the working "
         "calendar. `autoFilterSettings` is the board's own filter and tells which "
         "issues it collects - read it to learn which queue a board is about.",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     async def board_get(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         board_id: BoardID,
         fields: BoardFieldsParam = None,
     ) -> Board:
         board = await ctx.request_context.lifespan_context.boards.board_get(
             board_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
         if fields is not None:
@@ -168,15 +168,16 @@ def register_board_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         "statuses mapped onto each - use it to see which status an issue needs to show "
         "up in a given column. Richer than the columns in `boards_get_all` / "
         "`board_get`, which carry no statuses.",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     async def board_get_columns(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         board_id: BoardID,
     ) -> list[BoardColumnDetail]:
         return await ctx.request_context.lifespan_context.boards.board_get_columns(
             board_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -185,16 +186,17 @@ def register_board_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         "The currently running sprint is the one with status 'in_progress'. "
         "Use the returned sprint id to put an issue into a sprint "
         "with the `issue_create` or `issue_update` tools.",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     async def board_get_sprints(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         board_id: BoardID,
         fields: SprintFieldsParam = None,
     ) -> list[Sprint]:
         sprints = await ctx.request_context.lifespan_context.boards.board_get_sprints(
             board_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
         if fields is not None:
