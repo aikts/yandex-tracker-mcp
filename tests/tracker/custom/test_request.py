@@ -16,6 +16,7 @@ from aioresponses import aioresponses
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 from opentelemetry.trace import SpanKind, StatusCode
 
 from mcp_tracker import telemetry
@@ -43,7 +44,8 @@ CONFLICT_STATUSES = [409, 412]
 async def test_tracker_trace_is_a_child_and_omits_request_data(
     tracker_client: TrackerClient, monkeypatch: pytest.MonkeyPatch, http_status: int
 ) -> None:
-    provider = TracerProvider(shutdown_on_exit=False)
+    monkeypatch.delenv("OTEL_SDK_DISABLED", raising=False)
+    provider = TracerProvider(sampler=ALWAYS_ON, shutdown_on_exit=False)
     exporter = InMemorySpanExporter()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     tracer = provider.get_tracer(__name__)

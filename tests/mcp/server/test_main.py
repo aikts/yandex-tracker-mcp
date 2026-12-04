@@ -84,9 +84,12 @@ def test_main_runs_the_configured_transport(
         }
     )
     run = Mock()
+    configure_tracing = Mock()
     monkeypatch.setattr(main_module, "settings", settings)
+    monkeypatch.setattr(main_module, "configure_tracing", configure_tracing)
     monkeypatch.setattr(main_module.mcp, "run", run)
 
     main_module.main()
 
+    configure_tracing.assert_called_once_with()
     run.assert_called_once_with(**expected_kwargs)

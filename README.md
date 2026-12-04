@@ -1100,7 +1100,7 @@ On POSIX, saving requires a filesystem that supports hard links. In Docker, use 
 
 ### Tracing
 
-Set `OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP/HTTP collector base URL, such as `http://otel-collector:4318`, or set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to the full traces URL, including `/v1/traces`. The process exports MCP spans and child spans for requests to Tracker. Tracker spans record the method, HTTP status and error type when available. `OTEL_SERVICE_NAME` defaults to `yandex-tracker-mcp`.
+In the server process environment, set `OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP/HTTP collector base URL, such as `http://otel-collector:4318`, or set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to the full traces URL, including `/v1/traces`. The process exports MCP spans and child spans for requests to Tracker. Tracker spans record the method, HTTP status and error type when available. `OTEL_SERVICE_NAME` defaults to `yandex-tracker-mcp`.
 
 ### Queue Access Control
 

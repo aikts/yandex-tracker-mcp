@@ -1097,7 +1097,7 @@ TRACKER_READ_ONLY=true                    # По умолчанию: false - О�
 
 ### Трассировка
 
-Задайте базовый URL коллектора OTLP/HTTP в `OTEL_EXPORTER_OTLP_ENDPOINT`, например `http://otel-collector:4318`, либо полный URL с путём `/v1/traces` в `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`. Процесс экспортирует спаны MCP и дочерние спаны запросов к Трекеру. Для запросов к Трекеру записываются HTTP-метод, статус и тип ошибки, если они доступны. Значение `OTEL_SERVICE_NAME` по умолчанию — `yandex-tracker-mcp`.
+В окружении процесса сервера задайте базовый URL коллектора OTLP/HTTP в `OTEL_EXPORTER_OTLP_ENDPOINT`, например `http://otel-collector:4318`, либо полный URL с путём `/v1/traces` в `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`. Процесс экспортирует спаны MCP и дочерние спаны запросов к Трекеру. Для запросов к Трекеру записываются HTTP-метод, статус и тип ошибки, если они доступны. Значение `OTEL_SERVICE_NAME` по умолчанию — `yandex-tracker-mcp`.
 
 ### Управление доступом к очередям
 
