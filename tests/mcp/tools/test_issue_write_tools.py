@@ -4,9 +4,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
+import httpx2
 import pytest
 from mcp import Client
 from mcp.client import ClientRequestContext
+from mcp.client.streamable_http import streamable_http_client
 from mcp.server.mcpserver import Context, Elicit, MCPServer
 from mcp.types import (
     CallToolResult,
@@ -1065,6 +1067,53 @@ class TestIssueMoveToQueue:
         assert call_args.kwargs["notify_author"] is True
         assert call_args.kwargs["move_all_fields"] is True
         assert call_args.kwargs["initial_status"] is True
+
+    @pytest.mark.parametrize(
+        ("mode", "version", "expected_notify"),
+        [("legacy", "2025-11-25", True), ("auto", "2026-07-28", False)],
+    )
+    async def test_elicitation_over_stateless_http(
+        self,
+        mcp_server: MCPServer[AppContext],
+        mock_issues_protocol: AsyncMock,
+        mode: str,
+        version: str,
+        expected_notify: bool,
+    ) -> None:
+        mock_issues_protocol.issue_move.return_value = Issue.model_construct(
+            key="NEWQUEUE-42"
+        )
+        accept = ElicitResult(action="accept", content={"notify": False})
+        app = mcp_server.streamable_http_app(stateless_http=True, json_response=True)
+
+        async with (
+            app.router.lifespan_context(app),
+            httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app)) as http,
+        ):
+            transport = streamable_http_client(
+                "http://127.0.0.1:8000/mcp?orgId=request-org", http_client=http
+            )
+            async with Client(
+                transport,
+                mode=mode,
+                elicitation_callback=_elicitation_callback(accept),
+                read_timeout_seconds=5,
+            ) as client:
+                assert client.session.protocol_version == version
+                result = await client.call_tool(
+                    "issue_move", {"issue_id": "TEST-123", "queue": "NEWQUEUE"}
+                )
+
+        assert not result.is_error
+        mock_issues_protocol.issue_move.assert_awaited_once_with(
+            "TEST-123",
+            "NEWQUEUE",
+            notify=expected_notify,
+            notify_author=False,
+            move_all_fields=False,
+            initial_status=False,
+            auth=YandexAuth(org_id="request-org"),
+        )
 
     async def test_elicitation_accept_empty_uses_seeded_values(
         self,

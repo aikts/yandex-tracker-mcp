@@ -28,10 +28,7 @@ def register_resources(settings: Settings, mcp: MCPServer[AppContext]) -> None:
         description="Retrieve configured Yandex Tracker MCP configuration.",
     )
     async def tracker_mcp_configuration(
-        # Bare `Context` on purpose: template handlers go through
-        # `pydantic.validate_call`, which re-validates a parametrized
-        # `Context[...]` into a fresh instance detached from the request.
-        ctx: Context,
+        ctx: Context[AppContext],
         cloudOrgId: str | None = None,
         orgId: str | None = None,
     ) -> YandexTrackerMCPConfigurationResponse:

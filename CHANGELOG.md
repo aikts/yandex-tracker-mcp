@@ -11,7 +11,7 @@ All notable changes to this project will be documented in this file.
 
 ### Internal
 
-- **MCP SDK 2.1** — support MCP 2026-07-28 while retaining support for older clients ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
+- **MCP SDK 2.3** — support MCP 2026-07-28 while retaining support for older clients ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
   - Discover the configuration URI via the resource template list. The plain URI still works.
 
 ## [0.11.0] - 2026-12-04

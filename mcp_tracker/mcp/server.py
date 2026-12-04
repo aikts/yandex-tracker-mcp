@@ -207,6 +207,8 @@ def create_mcp_server(
             issuer_url=settings.mcp_server_public_url,
             required_scopes=scopes,
             resource_server_url=settings.mcp_server_public_url,
+            # Tokens issued before clients started sending `resource` may lack it.
+            validate_token_resource=False,
             client_registration_options=ClientRegistrationOptions(
                 enabled=True,
                 valid_scopes=scopes,
