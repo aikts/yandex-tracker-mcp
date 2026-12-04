@@ -36,6 +36,9 @@ jobs:
     - name: Run ruff format check
       run: uv run ruff format --check .
 
+    - name: Check import boundaries
+      run: uv run lint-imports --no-cache --no-logo
+
     - name: Run ty
       run: uv run ty check .
 

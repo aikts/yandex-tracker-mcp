@@ -34,6 +34,7 @@ yandex-tracker-mcp = "mcp_tracker.__main__:main"
 
 [dependency-groups]
 dev = [
+    "import-linter>=2.17,<3",
     "mypy>=1.8.0",
     "ruff>=0.8.0",
     "pytest>=8.0.0",
@@ -43,6 +44,24 @@ dev = [
     "pytest-xdist>=3.5.0",
     "aioresponses>=0.7.9",
     "ty>=0.0.8",
+]
+
+[tool.importlinter]
+root_package = "mcp_tracker"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+id = "tracker-client"
+name = "Tracker client is independent of the MCP server"
+type = "forbidden"
+source_modules = ["mcp_tracker.tracker.custom"]
+forbidden_modules = [
+    "mcp",
+    "mcp_types",
+    "mcp_tracker.__main__",
+    "mcp_tracker.mcp",
+    "mcp_tracker.settings",
+    "mcp_tracker.telemetry",
 ]
 
 [tool.mypy]

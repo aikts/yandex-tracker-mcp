@@ -15,7 +15,8 @@ MCP Yandex Tracker is a Model Context Protocol (MCP) server that provides tools 
 ```bash
 task              # Run all checks (format, lint, type checking, tests) - REQUIRED before commits
 task format       # Auto-format code
-task check        # Run type and format checking
+task check        # Run lint, format, import and type checks
+task import-check # Check the Tracker client import boundary
 task test         # Run tests
 uv sync           # Install dependencies
 uv run yandex-tracker-mcp # Run the server
