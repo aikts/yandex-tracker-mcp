@@ -32,7 +32,7 @@ def register_resources(settings: Settings, mcp: MCPServer[AppContext]) -> None:
         cloudOrgId: str | None = None,
         orgId: str | None = None,
     ) -> YandexTrackerMCPConfigurationResponse:
-        auth = get_yandex_auth(ctx)
+        auth = await get_yandex_auth(ctx)
 
         return YandexTrackerMCPConfigurationResponse(
             cloud_org_id=cloudOrgId
