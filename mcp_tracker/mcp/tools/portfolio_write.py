@@ -38,7 +38,7 @@ from mcp_tracker.mcp.params import (
     ProjectPortfolioStatusParam,
     TemporaryAttachmentIDs,
 )
-from mcp_tracker.mcp.utils import get_yandex_auth
+from mcp_tracker.mcp.utils import YandexAuthDependency
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.proto.types.entities import PortfolioEntity
 from mcp_tracker.tracker.proto.types.issues import IssueComment
@@ -57,6 +57,7 @@ def register_portfolio_write_tools(
     )
     async def portfolio_create(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         summary: EntitySummaryRequiredParam,
         description: EntityDescriptionParam = None,
         lead: EntityLeadParam = None,
@@ -87,7 +88,7 @@ def register_portfolio_write_tools(
             team_access=team_access,
             links=links,
             fields=[f.value for f in fields] if fields is not None else None,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -97,6 +98,7 @@ def register_portfolio_write_tools(
     )
     async def portfolio_update(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_id: EntityID,
         summary: EntitySummaryParam = None,
         description: EntityDescriptionParam = None,
@@ -133,7 +135,7 @@ def register_portfolio_write_tools(
             version=version,
             links=links,
             fields=[f.value for f in fields] if fields is not None else None,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -144,13 +146,14 @@ def register_portfolio_write_tools(
     )
     async def portfolio_delete(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_id: EntityID,
         with_board: EntityWithBoardParam = False,
     ) -> None:
         await ctx.request_context.lifespan_context.entities.portfolio_delete(
             entity_id,
             with_board=with_board,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -162,6 +165,7 @@ def register_portfolio_write_tools(
     )
     async def portfolio_add_comment(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_id: EntityID,
         text: EntityCommentTextParam,
         summonees: EntityCommentSummoneesParam = None,
@@ -175,7 +179,7 @@ def register_portfolio_write_tools(
                 attachment_ids=attachment_ids,
                 summonees=summonees,
                 maillist_summonees=maillist_summonees,
-                auth=get_yandex_auth(ctx),
+                auth=auth,
             )
         )
 
@@ -187,6 +191,7 @@ def register_portfolio_write_tools(
     )
     async def portfolio_update_comment(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_id: EntityID,
         comment_id: EntityCommentIDParam,
         text: EntityCommentTextParam,
@@ -201,7 +206,7 @@ def register_portfolio_write_tools(
             attachment_ids=attachment_ids,
             summonees=summonees,
             maillist_summonees=maillist_summonees,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -211,13 +216,14 @@ def register_portfolio_write_tools(
     )
     async def portfolio_delete_comment(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_id: EntityID,
         comment_id: EntityCommentIDParam,
     ) -> None:
         return await ctx.request_context.lifespan_context.entities.portfolio_delete_comment(
             entity_id,
             comment_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -229,6 +235,7 @@ def register_portfolio_write_tools(
     )
     async def portfolio_add_checklist_item(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_id: EntityID,
         text: EntityChecklistItemTextParam,
         checked: EntityChecklistItemCheckedParam = None,
@@ -243,7 +250,7 @@ def register_portfolio_write_tools(
             assignee=assignee,
             deadline=deadline,
             fields=[f.value for f in fields] if fields is not None else None,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -253,6 +260,7 @@ def register_portfolio_write_tools(
     )
     async def portfolio_update_checklist_item(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_id: EntityID,
         checklist_item_id: EntityChecklistItemIDParam,
         text: EntityChecklistItemTextOptionalParam = None,
@@ -269,7 +277,7 @@ def register_portfolio_write_tools(
             assignee=assignee,
             deadline=deadline,
             fields=[f.value for f in fields] if fields is not None else None,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -280,6 +288,7 @@ def register_portfolio_write_tools(
     )
     async def portfolio_move_checklist_item(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_id: EntityID,
         checklist_item_id: EntityChecklistItemIDParam,
         before: EntityChecklistItemBeforeParam,
@@ -290,7 +299,7 @@ def register_portfolio_write_tools(
             checklist_item_id,
             before=before,
             fields=[f.value for f in fields] if fields is not None else None,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -300,6 +309,7 @@ def register_portfolio_write_tools(
     )
     async def portfolio_delete_checklist_item(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_id: EntityID,
         checklist_item_id: EntityChecklistItemIDParam,
         fields: PortfolioFieldsParam = None,
@@ -308,7 +318,7 @@ def register_portfolio_write_tools(
             entity_id,
             checklist_item_id,
             fields=[f.value for f in fields] if fields is not None else None,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -321,6 +331,7 @@ def register_portfolio_write_tools(
     )
     async def portfolio_update_checklist(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_id: EntityID,
         items: EntityChecklistItemsParam,
         fields: PortfolioFieldsParam = None,
@@ -329,7 +340,7 @@ def register_portfolio_write_tools(
             entity_id,
             items=items,
             fields=[f.value for f in fields] if fields is not None else None,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -339,11 +350,12 @@ def register_portfolio_write_tools(
     )
     async def portfolio_delete_checklist(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_id: EntityID,
         fields: PortfolioFieldsParam = None,
     ) -> PortfolioEntity:
         return await ctx.request_context.lifespan_context.entities.portfolio_delete_checklist(
             entity_id,
             fields=[f.value for f in fields] if fields is not None else None,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )

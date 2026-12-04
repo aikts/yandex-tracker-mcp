@@ -1088,7 +1088,10 @@ class TestIssueMoveToQueue:
 
         async with (
             app.router.lifespan_context(app),
-            httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app)) as http,
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=app),
+                headers={"Authorization": "Bearer request-token"},
+            ) as http,
         ):
             transport = streamable_http_client(
                 "http://127.0.0.1:8000/mcp?orgId=request-org", http_client=http
@@ -1101,7 +1104,12 @@ class TestIssueMoveToQueue:
             ) as client:
                 assert client.session.protocol_version == version
                 result = await client.call_tool(
-                    "issue_move", {"issue_id": "TEST-123", "queue": "NEWQUEUE"}
+                    "issue_move",
+                    {
+                        "issue_id": "TEST-123",
+                        "queue": "NEWQUEUE",
+                        "auth": {"token": "ignored"},
+                    },
                 )
 
         assert not result.is_error
@@ -1112,7 +1120,7 @@ class TestIssueMoveToQueue:
             notify_author=False,
             move_all_fields=False,
             initial_status=False,
-            auth=YandexAuth(org_id="request-org"),
+            auth=YandexAuth(org_id="request-org", token="request-token"),
         )
 
     async def test_elicitation_accept_empty_uses_seeded_values(

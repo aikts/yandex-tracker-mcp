@@ -54,7 +54,8 @@ from mcp_tracker.mcp.tools._attachment_file import (
     open_attachment,
     save_attachment,
 )
-from mcp_tracker.mcp.utils import get_yandex_auth
+from mcp_tracker.mcp.tools._attachment_progress import AttachmentProgress
+from mcp_tracker.mcp.utils import YandexAuthDependency
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.custom.issue_attachment_paths import (
     validate_attachment_issue_key,
@@ -192,6 +193,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def issue_execute_transition(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         transition_id: Annotated[
             str,
@@ -220,7 +222,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
                 transition_id,
                 comment=comment,
                 fields=fields,
-                auth=get_yandex_auth(ctx),
+                auth=auth,
             )
         )
 
@@ -235,6 +237,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def issue_close(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         resolution_id: Annotated[
             str,
@@ -263,7 +266,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
             resolution_id,
             comment=comment,
             fields=fields,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -277,6 +280,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def issue_create(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         queue: Annotated[
             str,
             Field(description="Queue key where to create the issue (e.g., 'MYQUEUE')"),
@@ -327,7 +331,6 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
         ] = None,
     ) -> Issue:
         app = ctx.request_context.lifespan_context
-        auth = get_yandex_auth(ctx)
         if queue_checks_needed(settings, write=True):
             # Remove the override once consumed so the checked key is also the wire value.
             fields = fields.copy() if fields is not None else None
@@ -364,6 +367,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def issue_update(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         summary: Annotated[
             str | None,
@@ -446,7 +450,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
             tags=tags,
             deadline=deadline,
             version=version,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
             fields=fields,
         )
 
@@ -457,6 +461,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def issue_add_worklog(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         duration: Annotated[
             str,
@@ -483,7 +488,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
             duration=duration,
             comment=comment,
             start=start,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -493,6 +498,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def issue_update_worklog(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         worklog_id: Annotated[
             int,
@@ -524,7 +530,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
             duration=duration,
             comment=comment,
             start=start,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -534,6 +540,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def issue_delete_worklog(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         worklog_id: Annotated[
             int,
@@ -545,7 +552,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
         return await ctx.request_context.lifespan_context.issues.issue_delete_worklog(
             issue_id,
             worklog_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -559,6 +566,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def issue_add_comment(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         text: Annotated[
             str,
@@ -603,7 +611,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
             maillist_summonees=maillist_summonees,
             markup_type=markup_type,
             is_add_to_followers=is_add_to_followers,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -614,6 +622,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def issue_update_comment(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         comment_id: Annotated[
             int,
@@ -656,7 +665,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
             summonees=summonees,
             maillist_summonees=maillist_summonees,
             markup_type=markup_type,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -668,6 +677,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def issue_move(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         queue: Annotated[
             str,
@@ -722,7 +732,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
             notify_author=options.data.notify_author,
             move_all_fields=options.data.move_all_fields,
             initial_status=options.data.initial_status,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -733,12 +743,13 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def issue_delete_attachment(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         attachment_id: AttachmentID,
     ) -> None:
         _check_attachment_write_access(settings, issue_id)
         await ctx.request_context.lifespan_context.issues.issue_delete_attachment(
-            issue_id, attachment_id, auth=get_yandex_auth(ctx)
+            issue_id, attachment_id, auth=auth
         )
 
     @mcp.tool(
@@ -748,6 +759,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def issue_delete_comment(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         comment_id: Annotated[
             int,
@@ -759,7 +771,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
         return await ctx.request_context.lifespan_context.issues.issue_delete_comment(
             issue_id,
             comment_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -772,6 +784,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def issue_add_link(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         relationship: Annotated[
             IssueLinkRelationship,
@@ -792,7 +805,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
             issue_id,
             relationship=relationship,
             issue=issue,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -803,6 +816,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def issue_delete_link(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         link_id: Annotated[
             int,
@@ -814,7 +828,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
         return await ctx.request_context.lifespan_context.issues.issue_delete_link(
             issue_id,
             link_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -827,6 +841,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def issue_add_checklist_items(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         items: IssueChecklistItemsParam,
     ) -> list[ChecklistItem]:
@@ -836,7 +851,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
             await ctx.request_context.lifespan_context.issues.issue_add_checklist_items(
                 issue_id,
                 items=items,
-                auth=get_yandex_auth(ctx),
+                auth=auth,
             )
         )
 
@@ -851,6 +866,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def issue_update_checklist_item(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         checklist_item_id: IssueChecklistItemIDParam,
         text: IssueChecklistItemTextParam = None,
@@ -871,7 +887,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
             deadline=deadline,
             clear_assignee=clear_assignee,
             clear_deadline=clear_deadline,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -883,6 +899,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def issue_delete_checklist_item(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         checklist_item_id: IssueChecklistItemIDParam,
     ) -> list[ChecklistItem]:
@@ -891,7 +908,7 @@ def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
         return await ctx.request_context.lifespan_context.issues.issue_delete_checklist_item(
             issue_id,
             checklist_item_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
 
@@ -921,12 +938,18 @@ def register_issue_file_upload_tools(
     )
     async def issue_add_attachment_local(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         file_path: LocalAttachmentPath,
         filename: LocalAttachmentFilename = None,
     ) -> IssueAttachment:
         _check_attachment_write_access(settings, issue_id)
-        async with open_attachment(attachments_dir, file_path, filename) as (
+        async with open_attachment(
+            attachments_dir,
+            file_path,
+            filename,
+            progress=AttachmentProgress(ctx.report_progress),
+        ) as (
             name,
             content,
         ):
@@ -935,7 +958,7 @@ def register_issue_file_upload_tools(
                     issue_id,
                     content=content,
                     filename=name,
-                    auth=get_yandex_auth(ctx),
+                    auth=auth,
                 )
             )
 
@@ -953,6 +976,7 @@ def register_issue_file_download_tools(
     )
     async def issue_download_attachment_local(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         attachment_id: AttachmentID,
     ) -> DownloadedIssueAttachment:
@@ -966,12 +990,13 @@ def register_issue_file_download_tools(
             attachment_id,
             max_bytes=settings.tracker_attachment_download_max_bytes,
             timeout=settings.tracker_attachment_download_timeout,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         ) as download:
             file_path, size = await save_attachment(
                 attachments_dir,
                 download.metadata.name,
                 download.chunks,
+                progress=AttachmentProgress(ctx.report_progress),
             )
 
         return DownloadedIssueAttachment(

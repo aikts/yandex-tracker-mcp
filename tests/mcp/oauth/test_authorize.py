@@ -1,8 +1,9 @@
 import time
 from unittest.mock import Mock
 
+import pytest
 import yarl
-from mcp.server.auth.provider import AuthorizationParams
+from mcp.server.auth.provider import AuthorizationParams, AuthorizeError
 from mcp.shared.auth import OAuthClientInformationFull
 from pydantic import AnyHttpUrl
 
@@ -14,6 +15,27 @@ from mcp_tracker.mcp.oauth.types import (
 
 
 class TestAuthorize:
+    @pytest.mark.parametrize("resource", [None, "https://example.com/another-mcp"])
+    async def test_authorize_requires_the_advertised_resource(
+        self,
+        resource_bound_provider: YandexOAuthAuthorizationServerProvider,
+        mock_store: Mock,
+        client: OAuthClientInformationFull,
+        resource: str | None,
+    ) -> None:
+        params = AuthorizationParams(
+            redirect_uri=AnyHttpUrl("https://example.com/callback"),
+            state=None,
+            scopes=None,
+            code_challenge="test_challenge",
+            redirect_uri_provided_explicitly=True,
+            resource=resource,
+        )
+        with pytest.raises(AuthorizeError) as error:
+            await resource_bound_provider.authorize(client, params)
+        assert error.value.error == "invalid_target"
+        mock_store.save_state.assert_not_awaited()
+
     async def test_builds_correct_yandex_oauth_url(
         self,
         provider: YandexOAuthAuthorizationServerProvider,

@@ -41,6 +41,7 @@ from anyio import CancelScope, open_file as open_async_file, to_thread
 from anyio.lowlevel import checkpoint_if_cancelled
 
 from mcp_tracker.mcp.errors import TrackerError
+from mcp_tracker.mcp.tools._attachment_progress import AttachmentProgress
 
 if sys.platform == "win32":
     from mcp_tracker.mcp.tools._attachment_file_windows import open_file, pin_directory
@@ -108,7 +109,11 @@ def _open_file(root: Path, parts: tuple[str, ...], flags: int) -> int:
 
 @asynccontextmanager
 async def open_attachment(
-    root: Path, file_path: str, filename: str | None = None
+    root: Path,
+    file_path: str,
+    filename: str | None = None,
+    *,
+    progress: AttachmentProgress | None = None,
 ) -> AsyncIterator[tuple[str, AsyncIterator[bytes]]]:
     """Yield the stored name and a chunk stream while owning the source file.
 
@@ -162,8 +167,12 @@ async def open_attachment(
                         raise TrackerError("The file changed during upload.")
                     remaining -= len(chunk)
                     yield chunk
+                    if progress is not None:
+                        await progress.update(info.st_size - remaining, info.st_size)
                 if await file.read(1):
                     raise TrackerError("The file changed during upload.")
+                if progress is not None:
+                    await progress.update(info.st_size, info.st_size, final=True)
             except OSError:
                 raise TrackerError("Could not read the file during upload.") from None
 
@@ -187,6 +196,8 @@ async def save_attachment(
     root: Path,
     original_name: str,
     chunks: AsyncIterable[bytes],
+    *,
+    progress: AttachmentProgress | None = None,
 ) -> tuple[str, int]:
     """Stream to a partial file and return the final relative name and byte count.
 
@@ -221,10 +232,14 @@ async def save_attachment(
                     with _local_save_errors():
                         # Wait for writes already running in the worker before closing.
                         size += await to_thread.run_sync(file.write, chunk)
+                    if progress is not None:
+                        await progress.update(size)
             finally:
                 with CancelScope(shield=True), _local_save_errors():
                     await to_thread.run_sync(file.close)
 
+            if progress is not None:
+                await progress.update(size, final=True)
             await checkpoint_if_cancelled()
             with _local_save_errors():
                 if sys.platform == "win32":

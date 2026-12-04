@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8000
     transport: Literal["stdio", "sse", "streamable-http"] = "stdio"
+    mcp_http_json_response: bool = True
     tracker_api_base_url: str = "https://api.tracker.yandex.net"
     # Total per-request budget for a Tracker API call. Deep pagination and wide
     # queries are the slow cases; raise this rather than let them time out.
@@ -66,6 +67,7 @@ class Settings(BaseSettings):
     tools_cache_redis_ttl: int | None = 3600
 
     oauth_enabled: bool = False
+    oauth_validate_token_resource: bool = False
     oauth_store: Literal["redis", "memory"] = "memory"
     oauth_server_url: AnyHttpUrl = AnyHttpUrl("https://oauth.yandex.ru")
     oauth_use_scopes: bool = True

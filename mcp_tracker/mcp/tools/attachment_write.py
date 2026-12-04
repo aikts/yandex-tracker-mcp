@@ -8,7 +8,8 @@ from mcp.types import ToolAnnotations
 from mcp_tracker.mcp.context import AppContext
 from mcp_tracker.mcp.params import LocalAttachmentFilename, LocalAttachmentPath
 from mcp_tracker.mcp.tools._attachment_file import open_attachment
-from mcp_tracker.mcp.utils import get_yandex_auth
+from mcp_tracker.mcp.tools._attachment_progress import AttachmentProgress
+from mcp_tracker.mcp.utils import YandexAuthDependency
 from mcp_tracker.tracker.proto.types.attachments import Attachment
 
 
@@ -24,13 +25,19 @@ def register_attachment_upload_tools(
     )
     async def attachment_add_temporary_local(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         file_path: LocalAttachmentPath,
         filename: LocalAttachmentFilename = None,
     ) -> Attachment:
-        async with open_attachment(attachments_dir, file_path, filename) as (
+        async with open_attachment(
+            attachments_dir,
+            file_path,
+            filename,
+            progress=AttachmentProgress(ctx.report_progress),
+        ) as (
             name,
             content,
         ):
             return await ctx.request_context.lifespan_context.attachments.upload_temporary_attachment(
-                content=content, filename=name, auth=get_yandex_auth(ctx)
+                content=content, filename=name, auth=auth
             )

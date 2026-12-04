@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from mcp_tracker.mcp.context import AppContext
 from mcp_tracker.mcp.server import create_mcp_server
 from mcp_tracker.settings import Settings
+from mcp_tracker.telemetry import configure_tracing
 
 
 def create_mcp() -> tuple[MCPServer[AppContext], Settings]:
@@ -23,6 +24,7 @@ mcp, settings = create_mcp()
 
 
 def main() -> None:
+    configure_tracing()
     # `run()` is overloaded per transport: an option the transport does not
     # take (e.g. `host` on stdio) is a TypeError, so dispatch explicitly.
     match settings.transport:
@@ -36,7 +38,7 @@ def main() -> None:
                 host=settings.host,
                 port=settings.port,
                 stateless_http=True,
-                json_response=True,
+                json_response=settings.mcp_http_json_response,
             )
 
 

@@ -13,7 +13,12 @@ import aiohttp
 import pytest
 from aiohttp import ClientTimeout, FormData
 from aioresponses import aioresponses
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import SpanKind, StatusCode
 
+from mcp_tracker import telemetry
 from mcp_tracker.tracker.custom.client import TrackerClient
 from mcp_tracker.tracker.custom.errors import (
     IssueNotFound,
@@ -32,6 +37,47 @@ VERBS = ["GET", "POST", "PATCH", "DELETE"]
 # The statuses `conflict=` covers: 409 from an issue update with a stale
 # `version`, 412 from a component update with one.
 CONFLICT_STATUSES = [409, 412]
+
+
+@pytest.mark.parametrize("http_status", [200, 422])
+async def test_tracker_trace_is_a_child_and_omits_request_data(
+    tracker_client: TrackerClient, monkeypatch: pytest.MonkeyPatch, http_status: int
+) -> None:
+    provider = TracerProvider(shutdown_on_exit=False)
+    exporter = InMemorySpanExporter()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    tracer = provider.get_tracer(__name__)
+    monkeypatch.setattr(telemetry, "_tracer", tracer)
+
+    try:
+        with (
+            tracer.start_as_current_span("tools/call") as parent,
+            aioresponses() as mock,
+        ):
+            mock.get(
+                f"{URL}?token=private", status=http_status, body="private response"
+            )
+            try:
+                await tracker_client._read(
+                    "GET", PATH, auth=None, params={"token": "private"}
+                )
+            except TrackerAPIError:
+                assert http_status == 422
+
+        child, _ = exporter.get_finished_spans()
+        assert child.kind is SpanKind.CLIENT
+        assert child.parent == parent.get_span_context()
+        expected = {
+            "http.request.method": "GET",
+            "http.response.status_code": http_status,
+        }
+        if http_status == 422:
+            assert child.status.status_code is StatusCode.ERROR
+            expected["error.type"] = "TrackerAPIError"
+        assert child.attributes == expected
+        assert not child.events
+    finally:
+        provider.shutdown()
 
 
 class TestRequestForwarding:

@@ -20,7 +20,7 @@ from mcp_tracker.mcp.tools._access import (
     check_queue_access,
     queue_checks_needed,
 )
-from mcp_tracker.mcp.utils import get_yandex_auth
+from mcp_tracker.mcp.utils import YandexAuthDependency
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.proto.types.components import Component
 
@@ -39,6 +39,7 @@ def register_component_write_tools(
     )
     async def component_create(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         queue_id: QueueID,
         name: ComponentNameParam,
         description: ComponentDescriptionParam = None,
@@ -52,7 +53,7 @@ def register_component_write_tools(
             description=description,
             lead=lead,
             assign_auto=assign_auto,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -64,6 +65,7 @@ def register_component_write_tools(
     )
     async def component_update(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         component_id: ComponentID,
         name: ComponentNameOptionalParam = None,
         description: ComponentDescriptionParam = None,
@@ -73,7 +75,6 @@ def register_component_write_tools(
         version: ComponentVersionParam = None,
     ) -> Component:
         components = ctx.request_context.lifespan_context.components
-        auth = get_yandex_auth(ctx)
 
         # One read at most, for the version and/or the queue to check.
         if version is None or queue_checks_needed(settings, write=True):
@@ -101,10 +102,10 @@ def register_component_write_tools(
     )
     async def component_delete(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         component_id: ComponentID,
     ) -> None:
         components = ctx.request_context.lifespan_context.components
-        auth = get_yandex_auth(ctx)
 
         # Read the component only when there is a queue restriction to check.
         if queue_checks_needed(settings, write=True):

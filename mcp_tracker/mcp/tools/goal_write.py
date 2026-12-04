@@ -28,7 +28,7 @@ from mcp_tracker.mcp.params import (
     GoalStatusParam,
     TemporaryAttachmentIDs,
 )
-from mcp_tracker.mcp.utils import get_yandex_auth
+from mcp_tracker.mcp.utils import YandexAuthDependency
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.proto.types.entities import GoalEntity
 from mcp_tracker.tracker.proto.types.issues import IssueComment
@@ -45,6 +45,7 @@ def register_goal_write_tools(_settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def goal_create(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         summary: EntitySummaryRequiredParam,
         description: EntityDescriptionParam = None,
         lead: EntityLeadParam = None,
@@ -73,7 +74,7 @@ def register_goal_write_tools(_settings: Settings, mcp: MCPServer[AppContext]) -
             team_access=team_access,
             links=links,
             fields=[f.value for f in fields] if fields is not None else None,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -83,6 +84,7 @@ def register_goal_write_tools(_settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def goal_update(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_id: EntityID,
         summary: EntitySummaryParam = None,
         description: EntityDescriptionParam = None,
@@ -117,7 +119,7 @@ def register_goal_write_tools(_settings: Settings, mcp: MCPServer[AppContext]) -
             version=version,
             links=links,
             fields=[f.value for f in fields] if fields is not None else None,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -127,11 +129,12 @@ def register_goal_write_tools(_settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def goal_delete(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_id: EntityID,
     ) -> None:
         await ctx.request_context.lifespan_context.entities.goal_delete(
             entity_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -143,6 +146,7 @@ def register_goal_write_tools(_settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def goal_add_comment(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_id: EntityID,
         text: EntityCommentTextParam,
         summonees: EntityCommentSummoneesParam = None,
@@ -155,7 +159,7 @@ def register_goal_write_tools(_settings: Settings, mcp: MCPServer[AppContext]) -
             attachment_ids=attachment_ids,
             summonees=summonees,
             maillist_summonees=maillist_summonees,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -166,6 +170,7 @@ def register_goal_write_tools(_settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def goal_update_comment(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_id: EntityID,
         comment_id: EntityCommentIDParam,
         text: EntityCommentTextParam,
@@ -180,7 +185,7 @@ def register_goal_write_tools(_settings: Settings, mcp: MCPServer[AppContext]) -
             attachment_ids=attachment_ids,
             summonees=summonees,
             maillist_summonees=maillist_summonees,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -190,11 +195,12 @@ def register_goal_write_tools(_settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def goal_delete_comment(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_id: EntityID,
         comment_id: EntityCommentIDParam,
     ) -> None:
         return await ctx.request_context.lifespan_context.entities.goal_delete_comment(
             entity_id,
             comment_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )

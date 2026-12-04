@@ -12,7 +12,7 @@ from mcp_tracker.mcp.context import AppContext
 from mcp_tracker.mcp.params import PageOrAllParam, PerPageParam, QueueID
 from mcp_tracker.mcp.tools._access import check_queue_access, is_queue_allowed
 from mcp_tracker.mcp.tools._pagination import collect_pages
-from mcp_tracker.mcp.utils import get_yandex_auth, set_non_needed_fields_null
+from mcp_tracker.mcp.utils import YandexAuthDependency, set_non_needed_fields_null
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.proto.types.components import Component
 from mcp_tracker.tracker.proto.types.fields import GlobalField
@@ -42,6 +42,7 @@ def register_queue_tools(settings: Settings, mcp: MCPServer[AppContext]) -> None
     )
     async def queues_get_all(
         ctx: Context[AppContext, Request],
+        auth: YandexAuthDependency,
         fields: Annotated[
             list[QueueFieldsEnum] | None,
             Field(
@@ -65,7 +66,7 @@ def register_queue_tools(settings: Settings, mcp: MCPServer[AppContext]) -> None
                 ctx.request_context.lifespan_context.queues.queues_list(
                     per_page=per_page,
                     page=current_page,
-                    auth=get_yandex_auth(ctx),
+                    auth=auth,
                 )
             ),
             page=page,
@@ -86,12 +87,13 @@ def register_queue_tools(settings: Settings, mcp: MCPServer[AppContext]) -> None
     )
     async def queue_get_tags(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         queue_id: QueueID,
     ) -> list[str]:
         check_queue_access(settings, queue_id)
         return await ctx.request_context.lifespan_context.queues.queues_get_tags(
             queue_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -101,12 +103,13 @@ def register_queue_tools(settings: Settings, mcp: MCPServer[AppContext]) -> None
     )
     async def queue_get_versions(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         queue_id: QueueID,
     ) -> list[QueueVersion]:
         check_queue_access(settings, queue_id)
         return await ctx.request_context.lifespan_context.queues.queues_get_versions(
             queue_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -119,12 +122,13 @@ def register_queue_tools(settings: Settings, mcp: MCPServer[AppContext]) -> None
     )
     async def queue_get_components(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         queue_id: QueueID,
     ) -> list[Component]:
         check_queue_access(settings, queue_id)
         return await ctx.request_context.lifespan_context.queues.queues_get_components(
             queue_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -138,6 +142,7 @@ def register_queue_tools(settings: Settings, mcp: MCPServer[AppContext]) -> None
     )
     async def queue_get_fields(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         queue_id: QueueID,
         include_local_fields: Annotated[
             bool,
@@ -149,7 +154,6 @@ def register_queue_tools(settings: Settings, mcp: MCPServer[AppContext]) -> None
     ) -> list[GlobalField]:
         check_queue_access(settings, queue_id)
 
-        auth = get_yandex_auth(ctx)
         queues = ctx.request_context.lifespan_context.queues
 
         if not include_local_fields:
@@ -174,6 +178,7 @@ def register_queue_tools(settings: Settings, mcp: MCPServer[AppContext]) -> None
     )
     async def queue_get_metadata(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         queue_id: QueueID,
         expand: Annotated[
             list[QueueExpandOption] | None,
@@ -190,7 +195,7 @@ def register_queue_tools(settings: Settings, mcp: MCPServer[AppContext]) -> None
         queue = await ctx.request_context.lifespan_context.queues.queue_get(
             queue_id,
             expand=expand,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
         # Tracker omits an expand section when the queue has nothing in it, which

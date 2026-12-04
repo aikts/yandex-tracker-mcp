@@ -5,7 +5,7 @@ from mcp.types import ToolAnnotations
 
 from mcp_tracker.mcp.context import AppContext
 from mcp_tracker.mcp.params import IssueID
-from mcp_tracker.mcp.utils import get_yandex_auth
+from mcp_tracker.mcp.utils import YandexAuthDependency
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.proto.types.fields import GlobalField
 from mcp_tracker.tracker.proto.types.issue_types import IssueType
@@ -24,9 +24,10 @@ def register_field_tools(_settings: Settings, mcp: MCPServer[AppContext]) -> Non
     )
     async def get_global_fields(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
     ) -> list[GlobalField]:
         return await ctx.request_context.lifespan_context.fields.get_global_fields(
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -36,9 +37,10 @@ def register_field_tools(_settings: Settings, mcp: MCPServer[AppContext]) -> Non
     )
     async def get_statuses(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
     ) -> list[Status]:
         return await ctx.request_context.lifespan_context.fields.get_statuses(
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -48,9 +50,10 @@ def register_field_tools(_settings: Settings, mcp: MCPServer[AppContext]) -> Non
     )
     async def get_issue_types(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
     ) -> list[IssueType]:
         return await ctx.request_context.lifespan_context.fields.get_issue_types(
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -64,9 +67,10 @@ def register_field_tools(_settings: Settings, mcp: MCPServer[AppContext]) -> Non
     )
     async def get_priorities(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
     ) -> list[Priority]:
         return await ctx.request_context.lifespan_context.fields.get_priorities(
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -76,9 +80,10 @@ def register_field_tools(_settings: Settings, mcp: MCPServer[AppContext]) -> Non
     )
     async def get_resolutions(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
     ) -> list[Resolution]:
         return await ctx.request_context.lifespan_context.fields.get_resolutions(
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(

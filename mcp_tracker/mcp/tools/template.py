@@ -16,7 +16,7 @@ from mcp_tracker.mcp.params import (
 )
 from mcp_tracker.mcp.tools._access import check_queue_access, is_queue_allowed
 from mcp_tracker.mcp.tools._pagination import collect_pages
-from mcp_tracker.mcp.utils import get_yandex_auth
+from mcp_tracker.mcp.utils import YandexAuthDependency
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.proto.types.pagination import PaginatedResult
 from mcp_tracker.tracker.proto.types.templates import (
@@ -87,6 +87,7 @@ def register_template_tools(settings: Settings, mcp: MCPServer[AppContext]) -> N
     )
     async def issue_templates_get_all(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         queue: QueueIDFilter = None,
         page: PageOrAllParam = None,
         per_page: PerPageParam = 50,
@@ -101,7 +102,7 @@ def register_template_tools(settings: Settings, mcp: MCPServer[AppContext]) -> N
                     queue=queue,
                     per_page=per_page,
                     page=current_page,
-                    auth=get_yandex_auth(ctx),
+                    auth=auth,
                 )
             ),
             page,
@@ -118,12 +119,13 @@ def register_template_tools(settings: Settings, mcp: MCPServer[AppContext]) -> N
     )
     async def issue_template_get(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         template_id: IssueTemplateID,
     ) -> IssueTemplate:
         template = (
             await ctx.request_context.lifespan_context.templates.get_issue_template(
                 template_id,
-                auth=get_yandex_auth(ctx),
+                auth=auth,
             )
         )
         _check_template_access(settings, template)
@@ -140,6 +142,7 @@ def register_template_tools(settings: Settings, mcp: MCPServer[AppContext]) -> N
     )
     async def comment_templates_get_all(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         queue: QueueIDFilter = None,
         page: PageOrAllParam = None,
         per_page: PerPageParam = 50,
@@ -154,7 +157,7 @@ def register_template_tools(settings: Settings, mcp: MCPServer[AppContext]) -> N
                     queue=queue,
                     per_page=per_page,
                     page=current_page,
-                    auth=get_yandex_auth(ctx),
+                    auth=auth,
                 )
             ),
             page,
@@ -169,12 +172,13 @@ def register_template_tools(settings: Settings, mcp: MCPServer[AppContext]) -> N
     )
     async def comment_template_get(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         template_id: CommentTemplateID,
     ) -> CommentTemplate:
         template = (
             await ctx.request_context.lifespan_context.templates.get_comment_template(
                 template_id,
-                auth=get_yandex_auth(ctx),
+                auth=auth,
             )
         )
         _check_template_access(settings, template)

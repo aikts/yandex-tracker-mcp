@@ -21,6 +21,7 @@ from yandex.cloud.iam.v1.iam_token_service_pb2 import CreateIamTokenRequest
 from yandex.cloud.iam.v1.iam_token_service_pb2_grpc import IamTokenServiceStub
 from yarl import URL
 
+from mcp_tracker.telemetry import tracker_request_span
 from mcp_tracker.tracker.custom.entity_attachment_paths import (
     entity_attachment_id,
     entity_download_url,
@@ -487,38 +488,42 @@ class TrackerClient(
         headers = await self._build_headers(auth)
         budget = self._timeout if timeout is None else timeout
 
-        try:
-            async with self._session.request(
-                method,
-                url,
-                headers=headers,
-                params=params,
-                json=json,
-                data=data,
-                timeout=ClientTimeout(total=budget),
-                allow_redirects=allow_redirects,
-            ) as response:
-                if response.status not in allow_statuses:
-                    if not_found is not None and response.status == 404:
-                        raise not_found
-                    if conflict is not None and response.status in (409, 412):
-                        raise conflict
-                    await self._raise_for_status(
-                        response, allow_redirects=allow_redirects
-                    )
-                yield response
-        except TimeoutError as exc:
-            # A body read that times out lands here too: it runs inside the
-            # caller's `async with`, and that exception is thrown back in at the
-            # `yield` above.
-            raise TrackerAPITimeout(
-                method=method, url=url, timeout=budget, setting=timeout_setting
-            ) from exc
-        except ClientError as exc:
-            # After the timeout: aiohttp's own timeouts subclass both, and time
-            # is the more useful thing to report. `TrackerAPIError` is not a
-            # `ClientError`, so a non-2xx is not caught here.
-            raise TrackerAPIConnectionError(method=method, url=url, cause=exc) from exc
+        with tracker_request_span(method) as span:
+            try:
+                async with self._session.request(
+                    method,
+                    url,
+                    headers=headers,
+                    params=params,
+                    json=json,
+                    data=data,
+                    timeout=ClientTimeout(total=budget),
+                    allow_redirects=allow_redirects,
+                ) as response:
+                    span.set_attribute("http.response.status_code", response.status)
+                    if response.status not in allow_statuses:
+                        if not_found is not None and response.status == 404:
+                            raise not_found
+                        if conflict is not None and response.status in (409, 412):
+                            raise conflict
+                        await self._raise_for_status(
+                            response, allow_redirects=allow_redirects
+                        )
+                    yield response
+            except TimeoutError as exc:
+                # A body read that times out lands here too: it runs inside the
+                # caller's `async with`, and that exception is thrown back in at the
+                # `yield` above.
+                raise TrackerAPITimeout(
+                    method=method, url=url, timeout=budget, setting=timeout_setting
+                ) from exc
+            except ClientError as exc:
+                # After the timeout: aiohttp's own timeouts subclass both, and time
+                # is the more useful thing to report. `TrackerAPIError` is not a
+                # `ClientError`, so a non-2xx is not caught here.
+                raise TrackerAPIConnectionError(
+                    method=method, url=url, cause=exc
+                ) from exc
 
     async def _read(
         self,

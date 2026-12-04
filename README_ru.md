@@ -774,6 +774,10 @@ OAUTH_SERVER_URL=https://oauth.yandex.ru  # OAuth сервер Яндекса п
 `OAUTH_USE_SCOPES=false` полностью убирает scope'ы из потока - это требуется для федерации
 Yandex Cloud.
 
+##### Привязка OAuth-токенов к ресурсу
+
+Задайте `OAUTH_VALIDATE_TOKEN_RESOURCE=true`, чтобы принимать только токены, выданные для опубликованного MCP-эндпоинта. В `MCP_SERVER_PUBLIC_URL` укажите публичный базовый URL сервера. Для Streamable HTTP к нему добавляется `/mcp`, для SSE — `/sse`. Клиенты должны передавать этот ресурс при авторизации. При обновлении токена сохраняется исходный ресурс. Пользователям, ранее авторизовавшимся для другого URL или без ресурса, после включения настройки нужно заново подключиться и пройти авторизацию. Значение по умолчанию `false` позволяет существующим токенам работать в период перехода.
+
 #### Настройка приложения Яндекс OAuth
 
 1. Перейдите на [Яндекс OAuth](https://oauth.yandex.ru/) и создайте новое приложение
@@ -1063,6 +1067,7 @@ TOOLS_CACHE_REDIS_TTL=3600                # По умолчанию: 3600 сек
 
 # OAuth 2.0 аутентификация (опционально)
 OAUTH_ENABLED=true                        # По умолчанию: false
+OAUTH_VALIDATE_TOKEN_RESOURCE=false      # Опциональная привязка токена к MCP-эндпоинту
 OAUTH_STORE=redis                         # Опции: memory, redis (по умолчанию: memory)
 OAUTH_SERVER_URL=https://oauth.yandex.ru  # По умолчанию: https://oauth.yandex.ru (используйте https://auth.yandex.cloud/oauth для федерации)
 OAUTH_TOKEN_TYPE=<Bearer|OAuth|<empty>>   # По умолчанию: <empty> (обязательно должен быть указан Bearer для федерации Yandex Cloud)
@@ -1074,6 +1079,8 @@ TRACKER_READ_ONLY=true                    # По умолчанию: false - О�
 ```
 
 ### Вложения
+
+При передаче вложений сервер сообщает число переданных байтов, если клиент запросил прогресс. Для Streamable HTTP настройка `MCP_HTTP_JSON_RESPONSE=false` включает поток обновлений и позволяет клиентам на MCP 2026-07-28 отменять текущую передачу. При значении по умолчанию `true` сервер отправляет один JSON-ответ.
 
 **Локально и удалённо** (`stdio`, `streamable-http` или `sse`) список файлов задачи возвращает `issue_get_attachments`, а содержимое файла прямо в ответе MCP — `issue_get_attachment_content`. Для проектов, портфелей и целей включите `TRACKER_ENTITIES_ENABLED=true` и передайте `attachment_id` в `entity_get_attachments`. Такое чтение работает в режиме только для чтения с выключенными флагами локальных операций. Лимит `TRACKER_ATTACHMENT_INLINE_MAX_BYTES` по умолчанию — 1 МиБ. Отображение бинарных ресурсов зависит от MCP-клиента.
 
@@ -1087,6 +1094,10 @@ TRACKER_READ_ONLY=true                    # По умолчанию: false - О�
 | Сохранить файл в папку через `issue_download_attachment_local` или `entity_get_attachments` с `save_to_disk=true` | `TRACKER_ATTACHMENT_DOWNLOAD_ENABLED=true` | `TRACKER_ATTACHMENT_DOWNLOAD_MAX_BYTES` по умолчанию — 128 МиБ, `TRACKER_ATTACHMENT_DOWNLOAD_TIMEOUT` — 300 с. |
 
 На POSIX для сохранения нужна файловая система с поддержкой жёстких ссылок. В Docker укажите путь внутри контейнера и смонтируйте папку с правом записи для скачивания.
+
+### Трассировка
+
+Задайте базовый URL коллектора OTLP/HTTP в `OTEL_EXPORTER_OTLP_ENDPOINT`, например `http://otel-collector:4318`, либо полный URL с путём `/v1/traces` в `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`. Процесс экспортирует спаны MCP и дочерние спаны запросов к Трекеру. Для запросов к Трекеру записываются HTTP-метод, статус и тип ошибки, если они доступны. Значение `OTEL_SERVICE_NAME` по умолчанию — `yandex-tracker-mcp`.
 
 ### Управление доступом к очередям
 

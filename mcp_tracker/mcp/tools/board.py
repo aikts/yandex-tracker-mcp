@@ -14,7 +14,7 @@ from mcp_tracker.mcp.params import (
     CursorPerPageParam,
 )
 from mcp_tracker.mcp.tools._access import check_queue_access
-from mcp_tracker.mcp.utils import get_yandex_auth, set_non_needed_fields_null
+from mcp_tracker.mcp.utils import YandexAuthDependency, set_non_needed_fields_null
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.proto.types.boards import (
     Board,
@@ -91,6 +91,7 @@ def register_board_tools(settings: Settings, mcp: MCPServer[AppContext]) -> None
     )
     async def boards_get_all(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         queue: BoardQueueFilter = None,
         fields: BoardFieldsParam = None,
         cursor: BoardCursorParam = None,
@@ -100,7 +101,6 @@ def register_board_tools(settings: Settings, mcp: MCPServer[AppContext]) -> None
             check_queue_access(settings, queue)
 
         boards_api = ctx.request_context.lifespan_context.boards
-        auth = get_yandex_auth(ctx)
 
         if queue is None:
             boards = await boards_api.boards_list(
@@ -148,12 +148,13 @@ def register_board_tools(settings: Settings, mcp: MCPServer[AppContext]) -> None
     )
     async def board_get(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         board_id: BoardID,
         fields: BoardFieldsParam = None,
     ) -> Board:
         board = await ctx.request_context.lifespan_context.boards.board_get(
             board_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
         if fields is not None:
@@ -171,11 +172,12 @@ def register_board_tools(settings: Settings, mcp: MCPServer[AppContext]) -> None
     )
     async def board_get_columns(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         board_id: BoardID,
     ) -> list[BoardColumnDetail]:
         return await ctx.request_context.lifespan_context.boards.board_get_columns(
             board_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -188,12 +190,13 @@ def register_board_tools(settings: Settings, mcp: MCPServer[AppContext]) -> None
     )
     async def board_get_sprints(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         board_id: BoardID,
         fields: SprintFieldsParam = None,
     ) -> list[Sprint]:
         sprints = await ctx.request_context.lifespan_context.boards.board_get_sprints(
             board_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
         if fields is not None:

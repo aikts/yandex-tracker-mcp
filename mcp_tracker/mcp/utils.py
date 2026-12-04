@@ -1,8 +1,8 @@
 from collections.abc import Iterable
-from typing import Any, TypeVar, get_args
+from typing import Annotated, Any, TypeVar, get_args
 
 from mcp.server.auth.middleware.auth_context import get_access_token
-from mcp.server.mcpserver import Context
+from mcp.server.mcpserver import Context, Resolve
 from pydantic import BaseModel
 from starlette.requests import Request
 
@@ -40,6 +40,13 @@ def get_yandex_auth(ctx: Context[Any, Request]) -> YandexAuth:
             auth.org_id = org_id or None
 
     return auth
+
+
+async def _resolve_yandex_auth(ctx: Context[Any, Request]) -> YandexAuth:
+    return get_yandex_auth(ctx)
+
+
+YandexAuthDependency = Annotated[YandexAuth, Resolve(_resolve_yandex_auth)]
 
 
 def set_non_needed_fields_null(data: Iterable[T], needed_fields: set[str]) -> None:

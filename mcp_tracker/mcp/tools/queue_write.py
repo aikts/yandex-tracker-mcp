@@ -10,7 +10,7 @@ from pydantic import Field
 from mcp_tracker.mcp.context import AppContext
 from mcp_tracker.mcp.params import QueueID
 from mcp_tracker.mcp.tools._access import check_queue_access
-from mcp_tracker.mcp.utils import get_yandex_auth
+from mcp_tracker.mcp.utils import YandexAuthDependency
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.proto.types.queues import QueueVersion
 
@@ -25,6 +25,7 @@ def register_queue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
     )
     async def queue_create_version(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         queue_id: QueueID,
         name: Annotated[str, Field(description="Version name")],
         description: Annotated[
@@ -47,5 +48,5 @@ def register_queue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -
             description=description,
             start_date=start_date,
             due_date=due_date,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )

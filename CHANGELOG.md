@@ -4,10 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Features
+
+- **Attachment progress** — report transferred bytes to clients that request progress ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
+  - Set `MCP_HTTP_JSON_RESPONSE=false` for progress and cancellation over Streamable HTTP on MCP 2026-07-28.
+- **OpenTelemetry tracing** — export MCP and Tracker HTTP spans to an OTLP/HTTP collector ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
+- **OAuth resource validation** — opt in to accepting only tokens issued for this MCP endpoint with `OAUTH_VALIDATE_TOKEN_RESOURCE=true` ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
+
 ### Bug Fixes
 
 - **Move confirmation** — `issue_move` can ask for confirmation over stateless HTTP on MCP 2026-07-28 ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
 - **Streamable HTTP** — reuse the Tracker client and its connection pool across requests ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
+- **OAuth refresh** — preserve the resource from the original grant and use the configured Yandex OAuth issuer ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
 
 ### Internal
 

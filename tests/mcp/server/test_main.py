@@ -39,12 +39,13 @@ def main_module(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ModuleType:
 
 
 @pytest.mark.parametrize(
-    ("transport", "expected_kwargs"),
+    ("transport", "json_response", "expected_kwargs"),
     [
-        ("stdio", {"transport": "stdio"}),
-        ("sse", {"transport": "sse", "host": "127.0.0.1", "port": 9000}),
+        ("stdio", True, {"transport": "stdio"}),
+        ("sse", True, {"transport": "sse", "host": "127.0.0.1", "port": 9000}),
         (
             "streamable-http",
+            True,
             {
                 "transport": "streamable-http",
                 "host": "127.0.0.1",
@@ -53,17 +54,34 @@ def main_module(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ModuleType:
                 "json_response": True,
             },
         ),
+        (
+            "streamable-http",
+            False,
+            {
+                "transport": "streamable-http",
+                "host": "127.0.0.1",
+                "port": 9000,
+                "stateless_http": True,
+                "json_response": False,
+            },
+        ),
     ],
-    ids=["stdio", "sse", "streamable-http"],
+    ids=["stdio", "sse", "streamable-http-json", "streamable-http-sse"],
 )
 def test_main_runs_the_configured_transport(
     main_module: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     transport: str,
+    json_response: bool,
     expected_kwargs: dict[str, Any],
 ) -> None:
     settings = create_test_settings().model_copy(
-        update={"transport": transport, "host": "127.0.0.1", "port": 9000}
+        update={
+            "transport": transport,
+            "host": "127.0.0.1",
+            "port": 9000,
+            "mcp_http_json_response": json_response,
+        }
     )
     run = Mock()
     monkeypatch.setattr(main_module, "settings", settings)

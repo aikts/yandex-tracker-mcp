@@ -1,9 +1,83 @@
+import httpx2
 import pytest
 from mcp import Client
+from mcp.shared.auth import OAuthToken
+from pydantic import AnyHttpUrl
 
+from mcp_tracker.mcp.context import AppContext
+from mcp_tracker.mcp.oauth.stores.memory import InMemoryOAuthStore
 from mcp_tracker.mcp.server import create_mcp_server
-from tests.mcp.conftest import create_test_settings
+from tests.mcp.conftest import create_test_settings, make_test_lifespan
 from tests.test_release_metadata import VERSION
+
+
+@pytest.mark.parametrize(
+    ("strict", "resource", "expected_status"),
+    [
+        (False, None, 200),
+        (True, None, 401),
+        (True, "http://127.0.0.1:8000/another-mcp", 401),
+        (True, "http://127.0.0.1:8000/mcp", 200),
+    ],
+)
+async def test_http_oauth_resource_binding(
+    mock_app_context: AppContext,
+    monkeypatch: pytest.MonkeyPatch,
+    strict: bool,
+    resource: str | None,
+    expected_status: int,
+) -> None:
+    store = InMemoryOAuthStore()
+    await store.save_oauth_token(
+        OAuthToken.model_construct(access_token="test-token", expires_in=600),
+        "test-client",
+        [],
+        resource,
+    )
+    monkeypatch.setattr("mcp_tracker.mcp.server.InMemoryOAuthStore", lambda: store)
+    settings = create_test_settings().model_copy(
+        update={
+            "transport": "streamable-http",
+            "oauth_enabled": True,
+            "oauth_client_id": "test-client",
+            "oauth_client_secret": "fixture",
+            "oauth_use_scopes": False,
+            "oauth_validate_token_resource": strict,
+            "mcp_server_public_url": AnyHttpUrl("http://127.0.0.1:8000"),
+        }
+    )
+    mcp = create_mcp_server(settings, lifespan=make_test_lifespan(mock_app_context))
+    app = mcp.streamable_http_app(stateless_http=True, json_response=True)
+    async with (
+        app.router.lifespan_context(app),
+        httpx2.AsyncClient(
+            base_url="http://127.0.0.1:8000",
+            transport=httpx2.ASGITransport(app=app),
+        ) as http,
+    ):
+        response = await http.post(
+            "/mcp",
+            headers={
+                "Accept": "application/json, text/event-stream",
+                "Authorization": "Bearer test-token",
+            },
+            json={
+                "jsonrpc": "2.0",
+                "id": 0,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-11-25",
+                    "clientInfo": {"name": "test", "version": "0"},
+                    "capabilities": {},
+                },
+            },
+        )
+        assert response.status_code == expected_status
+        if strict:
+            metadata = await http.get("/.well-known/oauth-protected-resource/mcp")
+            assert metadata.status_code == 200
+            assert metadata.json()["resource"] == "http://127.0.0.1:8000/mcp"
+
 
 # Read-only tool names (35 tools) - always registered
 READ_ONLY_TOOL_NAMES = [

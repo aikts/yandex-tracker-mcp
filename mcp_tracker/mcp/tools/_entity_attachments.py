@@ -17,7 +17,8 @@ from mcp_tracker.mcp.params import (
 )
 from mcp_tracker.mcp.tools._attachment_content import read_attachment_content
 from mcp_tracker.mcp.tools._attachment_file import open_attachment, save_attachment
-from mcp_tracker.mcp.utils import get_yandex_auth
+from mcp_tracker.mcp.tools._attachment_progress import AttachmentProgress
+from mcp_tracker.mcp.utils import YandexAuthDependency
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.proto.types.attachments import Attachment
 from mcp_tracker.tracker.proto.types.entities import EntityType
@@ -71,6 +72,7 @@ def register_entity_attachment_read_tools(
     )
     async def entity_get_attachments(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_type: EntityType,
         entity_id: EntityID,
         attachment_id: Annotated[
@@ -87,7 +89,6 @@ def register_entity_attachment_read_tools(
         ] = False,
     ) -> CallToolResult:
         entities = ctx.request_context.lifespan_context.entities
-        auth = get_yandex_auth(ctx)
         if attachment_id is None:
             if save_to_disk:
                 raise TrackerError(
@@ -115,6 +116,7 @@ def register_entity_attachment_read_tools(
                     auth=auth,
                 ),
                 resource_uri=f"tracker://entities/{entity_type}/{entity_id}/attachments/{attachment_id}",
+                progress=AttachmentProgress(ctx.report_progress),
             )
             return CallToolResult(content=list(content))
 
@@ -133,7 +135,10 @@ def register_entity_attachment_read_tools(
             auth=auth,
         ) as download:
             file_path, size = await save_attachment(
-                local_dir, download.metadata.name, download.chunks
+                local_dir,
+                download.metadata.name,
+                download.chunks,
+                progress=AttachmentProgress(ctx.report_progress),
             )
         saved = DownloadedEntityAttachment(
             entity_id=entity_id,
@@ -159,12 +164,13 @@ def register_entity_attachment_write_tools(
     )
     async def entity_delete_attachment(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_type: EntityType,
         entity_id: EntityID,
         attachment_id: AttachmentID,
     ) -> None:
         await ctx.request_context.lifespan_context.entities.entity_delete_attachment(
-            entity_type, entity_id, attachment_id, auth=get_yandex_auth(ctx)
+            entity_type, entity_id, attachment_id, auth=auth
         )
 
     root = settings.tracker_attachments_dir
@@ -182,6 +188,7 @@ def register_entity_attachment_write_tools(
     )
     async def entity_add_attachment_local(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_type: EntityType,
         entity_id: EntityID,
         file_path: LocalAttachmentPath,
@@ -191,12 +198,14 @@ def register_entity_attachment_write_tools(
             Field(description="Notify entity participants. Tracker defaults to true."),
         ] = None,
     ) -> list[Attachment]:
-        async with open_attachment(root, file_path, filename) as (name, content):
+        async with open_attachment(
+            root, file_path, filename, progress=AttachmentProgress(ctx.report_progress)
+        ) as (name, content):
             return await ctx.request_context.lifespan_context.entities.entity_add_attachment(
                 entity_type,
                 entity_id,
                 content=content,
                 filename=name,
                 notify=notify,
-                auth=get_yandex_auth(ctx),
+                auth=auth,
             )

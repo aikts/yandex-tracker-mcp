@@ -24,7 +24,8 @@ from mcp_tracker.mcp.params import (
 )
 from mcp_tracker.mcp.tools._access import check_issue_access
 from mcp_tracker.mcp.tools._attachment_content import read_attachment_content
-from mcp_tracker.mcp.utils import get_yandex_auth, set_non_needed_fields_null
+from mcp_tracker.mcp.tools._attachment_progress import AttachmentProgress
+from mcp_tracker.mcp.utils import YandexAuthDependency, set_non_needed_fields_null
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.custom.issue_attachment_paths import (
     validate_attachment_issue_key,
@@ -62,6 +63,7 @@ def register_issue_read_tools(settings: Settings, mcp: MCPServer[AppContext]) ->
     )
     async def issue_get(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         include_description: Annotated[
             bool,
@@ -75,7 +77,7 @@ def register_issue_read_tools(settings: Settings, mcp: MCPServer[AppContext]) ->
 
         issue = await ctx.request_context.lifespan_context.issues.issue_get(
             issue_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
         if not include_description:
@@ -92,6 +94,7 @@ def register_issue_read_tools(settings: Settings, mcp: MCPServer[AppContext]) ->
     )
     async def issue_get_comments(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         per_page: CursorPerPageParam = 50,
         cursor: CommentsCursorParam = None,
@@ -109,7 +112,7 @@ def register_issue_read_tools(settings: Settings, mcp: MCPServer[AppContext]) ->
             issue_id,
             per_page=per_page,
             cursor=cursor,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
         if fields is not None:
@@ -124,13 +127,14 @@ def register_issue_read_tools(settings: Settings, mcp: MCPServer[AppContext]) ->
     )
     async def issue_get_links(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
     ) -> list[IssueLink]:
         check_issue_access(settings, issue_id)
 
         return await ctx.request_context.lifespan_context.issues.issues_get_links(
             issue_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -142,6 +146,7 @@ def register_issue_read_tools(settings: Settings, mcp: MCPServer[AppContext]) ->
     )
     async def issues_find(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         query: YTQuery,
         include_description: Annotated[
             bool,
@@ -177,7 +182,7 @@ def register_issue_read_tools(settings: Settings, mcp: MCPServer[AppContext]) ->
             per_page=per_page,
             page=page,
             fields=api_fields,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
         # A description asked for through `fields` is an explicit request for it,
@@ -200,11 +205,12 @@ def register_issue_read_tools(settings: Settings, mcp: MCPServer[AppContext]) ->
     )
     async def issues_count(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         query: YTQuery,
     ) -> IssuesCount:
         count = await ctx.request_context.lifespan_context.issues.issues_count(
             query,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
         return IssuesCount(count=count)
 
@@ -215,6 +221,7 @@ def register_issue_read_tools(settings: Settings, mcp: MCPServer[AppContext]) ->
     )
     async def issue_get_worklogs(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_ids: IssueIDs,
         fields: Annotated[
             list[WorklogFieldsEnum] | None,
@@ -232,7 +239,7 @@ def register_issue_read_tools(settings: Settings, mcp: MCPServer[AppContext]) ->
             worklogs = (
                 await ctx.request_context.lifespan_context.issues.issue_get_worklogs(
                     issue_id,
-                    auth=get_yandex_auth(ctx),
+                    auth=auth,
                 )
             )
             if fields is not None and worklogs:
@@ -248,6 +255,7 @@ def register_issue_read_tools(settings: Settings, mcp: MCPServer[AppContext]) ->
     )
     async def issue_get_attachments(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         fields: Annotated[
             list[AttachmentFieldsEnum] | None,
@@ -262,7 +270,7 @@ def register_issue_read_tools(settings: Settings, mcp: MCPServer[AppContext]) ->
         attachments = (
             await ctx.request_context.lifespan_context.issues.issue_get_attachments(
                 issue_id,
-                auth=get_yandex_auth(ctx),
+                auth=auth,
             )
         )
 
@@ -282,6 +290,7 @@ def register_issue_read_tools(settings: Settings, mcp: MCPServer[AppContext]) ->
     )
     async def issue_get_attachment_content(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         attachment_id: AttachmentID,
     ) -> list[TextContent | ImageContent | EmbeddedResource]:
@@ -293,9 +302,10 @@ def register_issue_read_tools(settings: Settings, mcp: MCPServer[AppContext]) ->
                 issue_id,
                 attachment_id,
                 max_bytes=settings.tracker_attachment_inline_max_bytes,
-                auth=get_yandex_auth(ctx),
+                auth=auth,
             ),
             resource_uri=f"tracker://issues/{issue_id}/attachments/{attachment_id}",
+            progress=AttachmentProgress(ctx.report_progress),
         )
 
     @mcp.tool(
@@ -305,13 +315,14 @@ def register_issue_read_tools(settings: Settings, mcp: MCPServer[AppContext]) ->
     )
     async def issue_get_checklist(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
     ) -> list[ChecklistItem]:
         check_issue_access(settings, issue_id)
 
         return await ctx.request_context.lifespan_context.issues.issue_get_checklist(
             issue_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -322,13 +333,14 @@ def register_issue_read_tools(settings: Settings, mcp: MCPServer[AppContext]) ->
     )
     async def issue_get_transitions(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
     ) -> list[IssueTransition]:
         check_issue_access(settings, issue_id)
 
         return await ctx.request_context.lifespan_context.issues.issue_get_transitions(
             issue_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -341,6 +353,7 @@ def register_issue_read_tools(settings: Settings, mcp: MCPServer[AppContext]) ->
     )
     async def issue_get_changelog(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         per_page: CursorPerPageParam = 50,
         cursor: Annotated[
@@ -372,5 +385,5 @@ def register_issue_read_tools(settings: Settings, mcp: MCPServer[AppContext]) ->
             cursor=cursor,
             field=field,
             type=type,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )

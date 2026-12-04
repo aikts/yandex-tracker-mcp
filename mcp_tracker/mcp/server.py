@@ -6,6 +6,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 import yarl
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions
 from mcp.server.mcpserver import MCPServer
+from pydantic import AnyHttpUrl
 
 from mcp_tracker.mcp.context import AppContext
 from mcp_tracker.mcp.oauth.provider import YandexOAuthAuthorizationServerProvider
@@ -193,22 +194,30 @@ def create_mcp_server(
             else:
                 scopes = ["tracker:read", "tracker:write"]
 
+        server_url = yarl.URL(str(settings.mcp_server_public_url))
+        resource_url = settings.mcp_server_public_url
+        if settings.oauth_validate_token_resource:
+            endpoint = "sse" if settings.transport == "sse" else "mcp"
+            resource_url = AnyHttpUrl(str(server_url / endpoint))
+
         auth_server_provider = YandexOAuthAuthorizationServerProvider(
             client_id=settings.oauth_client_id,
             client_secret=settings.oauth_client_secret,
-            server_url=yarl.URL(str(settings.mcp_server_public_url)),
+            server_url=server_url,
             yandex_oauth_issuer=yarl.URL(str(settings.oauth_server_url)),
             store=oauth_store,
             scopes=scopes,
             use_scopes=settings.oauth_use_scopes,
+            required_resource=resource_url
+            if settings.oauth_validate_token_resource
+            else None,
         )
 
         auth_settings = AuthSettings(
             issuer_url=settings.mcp_server_public_url,
             required_scopes=scopes,
-            resource_server_url=settings.mcp_server_public_url,
-            # Tokens issued before clients started sending `resource` may lack it.
-            validate_token_resource=False,
+            resource_server_url=resource_url,
+            validate_token_resource=settings.oauth_validate_token_resource,
             client_registration_options=ClientRegistrationOptions(
                 enabled=True,
                 valid_scopes=scopes,

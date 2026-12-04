@@ -777,6 +777,10 @@ Tracker scopes `tracker:read` and `tracker:write` - or `tracker:read` alone when
 `OAUTH_USE_SCOPES=false` drops scopes from the flow entirely, which is what Yandex Cloud federation
 requires.
 
+##### OAuth Resource Binding
+
+Set `OAUTH_VALIDATE_TOKEN_RESOURCE=true` to require tokens issued for the advertised MCP endpoint. Set `MCP_SERVER_PUBLIC_URL` to the server's public base URL. The advertised resource appends `/mcp` for Streamable HTTP or `/sse` for SSE. Clients must send that resource when authorizing. Refreshes preserve the original resource. Users with an existing grant for a different URL or with no resource must reconnect and authorize again after enabling this setting. The default `false` keeps those grants working during migration.
+
 #### Setting Up Yandex OAuth Application
 
 1. Go to [Yandex OAuth](https://oauth.yandex.ru/) and create a new application
@@ -1066,6 +1070,7 @@ TOOLS_CACHE_REDIS_TTL=3600                # Default: 3600 seconds (1 hour)
 
 # OAuth 2.0 Authentication (optional)
 OAUTH_ENABLED=true                        # Default: false
+OAUTH_VALIDATE_TOKEN_RESOURCE=false      # Optional binding to the MCP endpoint
 OAUTH_STORE=redis                         # Options: memory, redis (default: memory)
 OAUTH_SERVER_URL=https://oauth.yandex.ru  # Default: https://oauth.yandex.ru (use https://auth.yandex.cloud/oauth for federation)
 OAUTH_TOKEN_TYPE=<Bearer|OAuth|<empty>>   # Default: <empty> (required to be Bearer for Yandex Cloud federation)
@@ -1077,6 +1082,8 @@ TRACKER_READ_ONLY=true                    # Default: false - Disable all write t
 ```
 
 ### Attachments
+
+Attachment transfers report byte counts when the client requests progress. On Streamable HTTP, set `MCP_HTTP_JSON_RESPONSE=false` to stream updates and allow clients on MCP 2026-07-28 to cancel a transfer in flight. The default `true` sends a single JSON response.
 
 **Locally and remotely** (`stdio`, `streamable-http`, or `sse`), use `issue_get_attachments` to list files and `issue_get_attachment_content` to read one in the MCP response. For projects, portfolios and goals, enable `TRACKER_ENTITIES_ENABLED=true` and call `entity_get_attachments` with an `attachment_id` to read a file. Inline reads work in read-only mode with both local file flags off. `TRACKER_ATTACHMENT_INLINE_MAX_BYTES` defaults to 1 MiB. Display of binary resources depends on the MCP client.
 
@@ -1090,6 +1097,10 @@ With writes enabled, `issue_delete_attachment` and `entity_delete_attachment` de
 | Save to the directory with `issue_download_attachment_local` or `entity_get_attachments` with `save_to_disk=true` | `TRACKER_ATTACHMENT_DOWNLOAD_ENABLED=true` | `TRACKER_ATTACHMENT_DOWNLOAD_MAX_BYTES` defaults to 128 MiB and `TRACKER_ATTACHMENT_DOWNLOAD_TIMEOUT` to 300 s. |
 
 On POSIX, saving requires a filesystem that supports hard links. In Docker, use the directory path inside the container and mount it writable for downloads.
+
+### Tracing
+
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP/HTTP collector base URL, such as `http://otel-collector:4318`, or set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to the full traces URL, including `/v1/traces`. The process exports MCP spans and child spans for requests to Tracker. Tracker spans record the method, HTTP status and error type when available. `OTEL_SERVICE_NAME` defaults to `yandex-tracker-mcp`.
 
 ### Queue Access Control
 

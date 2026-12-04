@@ -15,12 +15,16 @@ from unittest.mock import AsyncMock
 from uuid import UUID
 
 import anyio
+import httpx2
 import pytest
 from aiohttp import ClientOSError
 from anyio import AsyncFile
 from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+from mcp.server.mcpserver import MCPServer
 from mcp.types import BlobResourceContents, EmbeddedResource, ImageContent, TextContent
 
+from mcp_tracker.mcp.context import AppContext
 from mcp_tracker.mcp.errors import TrackerError
 from mcp_tracker.mcp.tools import _attachment_file
 from mcp_tracker.mcp.tools._attachment_file import (
@@ -162,14 +166,24 @@ async def test_download_respects_queue_allow_list(
     mock_issues_protocol.issue_open_attachment.assert_not_called()
 
 
+@pytest.mark.parametrize("request_progress", [False, True])
 async def test_local_download_path_can_be_uploaded(
     client_session: Client,
     mock_issues_protocol: AsyncMock,
     mock_download: AttachmentDownload,
     upload_root: Path,
     sample_attachment: IssueAttachment,
+    request_progress: bool,
 ) -> None:
-    result = await client_session.call_tool("issue_download_attachment_local", PARAMS)
+    updates: list[tuple[float, float | None]] = []
+
+    async def report(progress: float, total: float | None, message: str | None) -> None:
+        updates.append((progress, total))
+
+    callback = report if request_progress else None
+    result = await client_session.call_tool(
+        "issue_download_attachment_local", PARAMS, progress_callback=callback
+    )
     assert not result.is_error
     content = get_tool_result_content(result)
     path = content["file_path"]
@@ -178,6 +192,8 @@ async def test_local_download_path_can_be_uploaded(
     assert content["mime_type"] == "image/png"
     assert content["size"] == 12
     assert (upload_root / path).read_bytes() == b"first second"
+    assert updates == ([(5, None), (12, None)] if request_progress else [])
+    updates.clear()
     mock_issues_protocol.issue_open_attachment.assert_called_once_with(
         "TEST-123",
         "17",
@@ -196,9 +212,91 @@ async def test_local_download_path_can_be_uploaded(
 
     mock_issues_protocol.issue_add_attachment.side_effect = receive
     uploaded = await client_session.call_tool(
-        "issue_add_attachment_local", {"issue_id": "TEST-123", "file_path": path}
+        "issue_add_attachment_local",
+        {"issue_id": "TEST-123", "file_path": path},
+        progress_callback=callback,
     )
     assert not uploaded.is_error
+    assert updates == ([(12, 12)] if request_progress else [])
+
+
+async def test_client_cancellation_removes_partial_download(
+    mcp_server: MCPServer[AppContext],
+    mock_issues_protocol: AsyncMock,
+    upload_root: Path,
+) -> None:
+    first_write = anyio.Event()
+    stream_closed = anyio.Event()
+
+    async def chunks() -> AsyncIterator[bytes]:
+        yield b"first"
+        await anyio.sleep_forever()
+
+    @asynccontextmanager
+    async def open_download(
+        *_args: object, **_kwargs: object
+    ) -> AsyncIterator[AttachmentDownload]:
+        try:
+            yield AttachmentDownload(
+                IssueAttachment.model_construct(id="17", name="fixture"),
+                "application/octet-stream",
+                None,
+                chunks(),
+            )
+        finally:
+            stream_closed.set()
+
+    async def report(progress: float, total: float | None, message: str | None) -> None:
+        assert progress == 5
+        first_write.set()
+
+    mock_issues_protocol.issue_open_attachment.side_effect = open_download
+    async with Client(mcp_server) as client:
+
+        async def download() -> None:
+            await client.call_tool(
+                "issue_download_attachment_local", PARAMS, progress_callback=report
+            )
+
+        with anyio.fail_after(5):
+            async with anyio.create_task_group() as group:
+                group.start_soon(download)
+                await first_write.wait()
+                group.cancel_scope.cancel()
+            await stream_closed.wait()
+    assert list(upload_root.iterdir()) == []
+
+
+@pytest.mark.parametrize("json_response", [False, True])
+async def test_inline_progress_over_http(
+    mcp_server: MCPServer[AppContext],
+    mock_download: AttachmentDownload,
+    json_response: bool,
+) -> None:
+    updates: list[float] = []
+
+    async def report(progress: float, total: float | None, message: str | None) -> None:
+        updates.append(progress)
+
+    app = mcp_server.streamable_http_app(
+        stateless_http=True, json_response=json_response
+    )
+    async with (
+        app.router.lifespan_context(app),
+        httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app)) as http,
+    ):
+        transport = streamable_http_client(
+            "http://127.0.0.1:8000/mcp", http_client=http
+        )
+        async with Client(
+            transport, mode="2026-07-28", read_timeout_seconds=5
+        ) as client:
+            result = await client.call_tool(
+                "issue_get_attachment_content", PARAMS, progress_callback=report
+            )
+
+    assert not result.is_error
+    assert updates == ([] if json_response else [5, 12])
 
 
 @pytest.mark.parametrize("write_tool", ["issue_add_comment", "issue_update_comment"])

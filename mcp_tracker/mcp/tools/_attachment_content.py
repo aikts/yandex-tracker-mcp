@@ -7,6 +7,7 @@ from contextlib import AbstractAsyncContextManager
 
 from mcp.types import BlobResourceContents, EmbeddedResource, ImageContent, TextContent
 
+from mcp_tracker.mcp.tools._attachment_progress import AttachmentProgress
 from mcp_tracker.tracker.proto.types.attachments import AttachmentDownload
 
 _XML_DECL_ENCODING = re.compile(
@@ -41,11 +42,14 @@ async def read_attachment_content(
     source: AbstractAsyncContextManager[AttachmentDownload],
     *,
     resource_uri: str,
+    progress: AttachmentProgress,
 ) -> list[TextContent | ImageContent | EmbeddedResource]:
     data = bytearray()
     async with source as download:
         async for chunk in download.chunks:
             data.extend(chunk)
+            await progress.update(len(data))
+        await progress.update(len(data), final=True)
 
     mime_type = (
         "image/jpeg" if download.mime_type == "image/jpg" else download.mime_type

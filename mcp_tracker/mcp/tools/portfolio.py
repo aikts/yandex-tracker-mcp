@@ -20,7 +20,7 @@ from mcp_tracker.mcp.params import (
     PerPageParam,
     PortfolioFieldsParam,
 )
-from mcp_tracker.mcp.utils import get_yandex_auth, set_non_needed_fields_null
+from mcp_tracker.mcp.utils import YandexAuthDependency, set_non_needed_fields_null
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.proto.types.entities import (
     PortfolioEntity,
@@ -40,13 +40,14 @@ def register_portfolio_tools(_settings: Settings, mcp: MCPServer[AppContext]) ->
     )
     async def portfolio_get(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_id: EntityID,
         fields: PortfolioFieldsParam = None,
     ) -> PortfolioEntity:
         return await ctx.request_context.lifespan_context.entities.portfolio_get(
             entity_id,
             fields=[f.value for f in fields] if fields is not None else None,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -56,6 +57,7 @@ def register_portfolio_tools(_settings: Settings, mcp: MCPServer[AppContext]) ->
     )
     async def portfolio_find(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         input: EntityInputParam = None,
         filter: EntityFilterParam = None,
         order_by: EntityOrderByParam = None,
@@ -74,7 +76,7 @@ def register_portfolio_tools(_settings: Settings, mcp: MCPServer[AppContext]) ->
             per_page=per_page,
             page=page,
             fields=[f.value for f in fields] if fields is not None else None,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -86,6 +88,7 @@ def register_portfolio_tools(_settings: Settings, mcp: MCPServer[AppContext]) ->
     )
     async def portfolio_get_comments(
         ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         entity_id: EntityID,
         per_page: CursorPerPageParam = 50,
         cursor: CommentsCursorParam = None,
@@ -102,7 +105,7 @@ def register_portfolio_tools(_settings: Settings, mcp: MCPServer[AppContext]) ->
                 entity_id,
                 per_page=per_page,
                 cursor=cursor,
-                auth=get_yandex_auth(ctx),
+                auth=auth,
             )
         )
 
