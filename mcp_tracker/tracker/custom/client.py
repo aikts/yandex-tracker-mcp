@@ -5,9 +5,16 @@ import mimetypes
 import random
 import time
 from asyncio import CancelledError
-from collections.abc import AsyncIterable, AsyncIterator, Collection, Mapping, Sequence
+from collections.abc import (
+    AsyncIterable,
+    AsyncIterator,
+    Collection,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from email.message import Message
 from typing import Any, Literal
 from urllib.parse import quote
@@ -16,12 +23,12 @@ import jwt
 import yandexcloud
 from aiohttp import ClientError, ClientResponse, ClientSession, ClientTimeout, FormData
 from aiohttp.payload import AsyncIterablePayload
+from opentelemetry import trace
 from pydantic import BaseModel, Field, RootModel
 from yandex.cloud.iam.v1.iam_token_service_pb2 import CreateIamTokenRequest
 from yandex.cloud.iam.v1.iam_token_service_pb2_grpc import IamTokenServiceStub
 from yarl import URL
 
-from mcp_tracker.telemetry import tracker_request_span
 from mcp_tracker.tracker.custom.entity_attachment_paths import (
     entity_attachment_id,
     entity_download_url,
@@ -191,6 +198,26 @@ SprintList = RootModel[list[Sprint]]
 
 
 logger = logging.getLogger(__name__)
+_tracer = trace.get_tracer(__name__)
+
+
+@contextmanager
+def _tracker_request_span(method: str) -> Iterator[trace.Span]:
+    # Tracker exceptions can include issue keys, filenames, URLs and response bodies.
+    # Keep exception messages and request data out of the exported span.
+    with _tracer.start_as_current_span(
+        "Tracker API",
+        kind=trace.SpanKind.CLIENT,
+        attributes={"http.request.method": method},
+        record_exception=False,
+        set_status_on_exception=False,
+    ) as span:
+        try:
+            yield span
+        except Exception as exc:
+            span.set_attribute("error.type", type(exc).__name__)
+            span.set_status(trace.StatusCode.ERROR)
+            raise
 
 
 def _ref_body(value: BaseModel | str | int) -> Any:
@@ -488,7 +515,7 @@ class TrackerClient(
         headers = await self._build_headers(auth)
         budget = self._timeout if timeout is None else timeout
 
-        with tracker_request_span(method) as span:
+        with _tracker_request_span(method) as span:
             try:
                 async with self._session.request(
                     method,

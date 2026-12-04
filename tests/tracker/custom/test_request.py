@@ -19,7 +19,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 from opentelemetry.trace import SpanKind, StatusCode
 
-from mcp_tracker import telemetry
+from mcp_tracker.tracker.custom import client as tracker_client_module
 from mcp_tracker.tracker.custom.client import TrackerClient
 from mcp_tracker.tracker.custom.errors import (
     IssueNotFound,
@@ -49,11 +49,11 @@ async def test_tracker_trace_is_a_child_and_omits_request_data(
     exporter = InMemorySpanExporter()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     tracer = provider.get_tracer(__name__)
-    monkeypatch.setattr(telemetry, "_tracer", tracer)
+    monkeypatch.setattr(tracker_client_module, "_tracer", tracer)
 
     try:
         with (
-            tracer.start_as_current_span("tools/call") as parent,
+            tracer.start_as_current_span("caller") as parent,
             aioresponses() as mock,
         ):
             mock.get(
@@ -236,9 +236,8 @@ class TestRequestTimeout:
 class TestRequestConnectionFailure:
     """A request that never gets an answer.
 
-    aiohttp reports DNS, a refused connection or a dropped body as a
-    `ClientError`, which is not a `ToolError`: untranslated, the model would
-    see a bare `Error executing tool <name>` with no host and no reason.
+    aiohttp reports DNS failures, refused connections and dropped bodies as
+    `ClientError`s. The Tracker error adds the endpoint and failure reason.
     """
 
     @pytest.mark.parametrize(

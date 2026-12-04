@@ -2,10 +2,13 @@ import base64
 import importlib.metadata
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from typing import Any
 
 import yarl
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
+from mcp.types import CallToolResult, InputRequiredResult
 from pydantic import AnyHttpUrl
 
 from mcp_tracker.mcp.context import AppContext
@@ -19,6 +22,7 @@ from mcp_tracker.mcp.tools import register_all_tools
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.caching.client import make_cached_protocols
 from mcp_tracker.tracker.custom.client import ServiceAccountSettings, TrackerClient
+from mcp_tracker.tracker.custom.errors import YandexTrackerError
 from mcp_tracker.tracker.proto.attachments import AttachmentsProtocol
 from mcp_tracker.tracker.proto.boards import BoardsProtocol
 from mcp_tracker.tracker.proto.components import ComponentsProtocol
@@ -31,6 +35,23 @@ from mcp_tracker.tracker.proto.users import UsersProtocol
 
 # Type alias for lifespan
 Lifespan = Callable[[MCPServer[AppContext]], AbstractAsyncContextManager[AppContext]]
+
+
+class TrackerMCPServer(MCPServer[AppContext]):
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        context: Context[AppContext] | None = None,
+    ) -> CallToolResult | InputRequiredResult:
+        try:
+            return await super().call_tool(name, arguments, context)
+        except UnexpectedToolError as error:
+            # The SDK keeps the original tool or resolver exception as the cause.
+            cause = error.__cause__
+            if isinstance(cause, YandexTrackerError):
+                raise ToolError(f"{error}: {cause}") from cause
+            raise
 
 
 def _package_version() -> str:
@@ -244,7 +265,7 @@ def create_mcp_server(
 
     # Transport options (host, port, stateless_http, json_response) are passed
     # to `run()` by `mcp_tracker.__main__`, not to the constructor.
-    server: MCPServer[AppContext] = MCPServer(
+    server = TrackerMCPServer(
         name="Yandex Tracker MCP Server",
         instructions=f"{instructions}\n## Local file uploads\n\n{upload_instructions}",
         version=_package_version(),

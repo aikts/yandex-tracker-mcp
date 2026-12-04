@@ -92,8 +92,7 @@ class TestIssueGet:
         client_session: Client,
         mock_issues_protocol: AsyncMock,
     ) -> None:
-        """`TrackerAPIError` subclasses `ToolError`, so the SDK keeps its text in
-        the result instead of hiding it behind a bare `Error executing tool`."""
+        """The MCP server exposes the Tracker error's actionable details."""
         mock_issues_protocol.issue_get.side_effect = TrackerAPIError(
             status=403,
             method="GET",
@@ -112,6 +111,20 @@ class TestIssueGet:
             "https://api.tracker.yandex.net/v3/issues/TEST-123" in error.text
         )
         assert "You do not have access to this issue." in error.text
+
+    async def test_unexpected_error_text_stays_on_the_server(
+        self,
+        client_session: Client,
+        mock_issues_protocol: AsyncMock,
+    ) -> None:
+        mock_issues_protocol.issue_get.side_effect = ValueError("internal detail")
+
+        result = await client_session.call_tool("issue_get", {"issue_id": "TEST-123"})
+
+        assert result.is_error
+        error = result.content[0]
+        assert isinstance(error, TextContent)
+        assert error.text == "Error executing tool issue_get"
 
 
 class TestIssueGetComments:

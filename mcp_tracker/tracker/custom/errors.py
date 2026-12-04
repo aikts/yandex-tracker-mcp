@@ -1,20 +1,11 @@
 import json
 from typing import Any
 
-from mcp.server.mcpserver.exceptions import ToolError
-
 MAX_ERROR_BODY_LENGTH = 1000
 
 
-class YandexTrackerError(ToolError):
-    """Base class for errors raised by the Yandex Tracker client.
-
-    Subclasses `ToolError` so the message reaches the model: the SDK forwards a
-    `ToolError`'s text in the tool result and hides the text of any other
-    exception behind a bare `Error executing tool <name>`.
-    """
-
-    pass
+class YandexTrackerError(Exception):
+    """Base class for errors raised by the Yandex Tracker client."""
 
 
 class IssueNotFound(YandexTrackerError):
@@ -112,9 +103,7 @@ class ComponentVersionConflict(YandexTrackerError):
         super().__init__(
             f"Editing conflict for component '{component_id}' with version "
             f"{version}: the component was changed since that version was read. "
-            f"Re-read it with component_get (or queue_get_components) and retry, "
-            f"or omit the version parameter of component_update to update the "
-            f"current one."
+            "Read the current version with component_get and retry with that version."
         )
         self.component_id = component_id
         self.version = version
@@ -123,10 +112,8 @@ class ComponentVersionConflict(YandexTrackerError):
 class TrackerAPITimeout(YandexTrackerError):
     """A request to the Yandex Tracker API ran out of its time budget.
 
-    Worth a class of its own only because the alternative is unreadable:
-    `str(TimeoutError())` is the empty string, so a timeout reaches the caller
-    as `Error executing tool <name>:` with nothing after the colon and no hint
-    that time, rather than the request, was the problem.
+    A bare `TimeoutError` has an empty message. Report the request and its
+    configured timeout so the caller can identify which budget expired.
     """
 
     def __init__(
@@ -154,10 +141,8 @@ class TrackerAPITimeout(YandexTrackerError):
 class TrackerAPIConnectionError(YandexTrackerError):
     """A request to the Yandex Tracker API never got an answer.
 
-    DNS, a refused connection, a TLS failure or a connection dropped mid-body
-    all surface from aiohttp as a `ClientError`, which is not a `ToolError`:
-    left untranslated, the model would see a bare `Error executing tool <name>`
-    with no hint of which host was unreachable or why.
+    DNS, refused connections, TLS failures and dropped connections all surface
+    as aiohttp `ClientError`s. Attach the Tracker endpoint and failure reason.
     """
 
     def __init__(self, *, method: str, url: str, cause: Exception):
@@ -173,9 +158,8 @@ class TrackerAPIConnectionError(YandexTrackerError):
 class TrackerAuthConfigError(YandexTrackerError):
     """The request cannot be authenticated or attributed to one organization.
 
-    Raised per request rather than at startup because the token and the
-    organization can come from the HTTP request itself (OAuth passthrough,
-    `?orgId=` / `?cloudOrgId=`), so a bad combination is the caller's to fix.
+    Raised per API request because callers can supply credentials and
+    organization IDs through `YandexAuth`.
     """
 
 
@@ -249,9 +233,8 @@ class ChecklistItemNotFound(YandexTrackerError):
     """Raised when a checklist edit names an id that isn't in the current
     checklist of the issue or entity.
 
-    The edit endpoints can only change items that already exist - they have no
-    way to add one - so an unknown id here means the caller wanted an
-    *_add_checklist_item(s) tool instead.
+    The edit endpoints can only change existing items. Add a new item first
+    and use its returned ID for edits.
 
     `ambiguous` is set where the id came back as a 404 from an item-scoped path
     (`.../checklistItems/{itemId}`), which Tracker answers the same way for an
@@ -273,8 +256,8 @@ class ChecklistItemNotFound(YandexTrackerError):
         else:
             message = (
                 f"Checklist item '{checklist_item_id}' was not found on "
-                f"'{entity_id}'. Only items that already exist can be edited - "
-                f"use an *_add_checklist_item(s) tool to add a new one."
+                f"'{entity_id}'. Only existing items can be edited. "
+                "Add a new item and use its returned ID."
             )
         super().__init__(message)
         self.entity_id = entity_id

@@ -420,8 +420,7 @@ class TestIssueClose:
                 payload=statuses_response,
             )
 
-            # A `ToolError`, so the transition ids the caller can fall back on
-            # with `issue_execute_transition` reach the model.
+            # Report the transition IDs a caller can use to choose another status.
             with pytest.raises(NoDoneTransition) as exc_info:
                 await tracker_client.issue_close("TEST-123", "fixed")
 
