@@ -206,6 +206,33 @@ class TestOIDCAuthentication:
 
 
 class TestOrganizationHandling:
+    @pytest.mark.parametrize(
+        ("server_org", "server_cloud", "request_org", "request_cloud", "header"),
+        [
+            ("default", None, None, "override", "X-Cloud-Org-ID"),
+            (None, "default", "override", None, "X-Org-ID"),
+        ],
+    )
+    async def test_request_can_switch_organization_type(
+        self,
+        server_org: str | None,
+        server_cloud: str | None,
+        request_org: str | None,
+        request_cloud: str | None,
+        header: str,
+    ) -> None:
+        client = TrackerClient(
+            token="token", org_id=server_org, cloud_org_id=server_cloud
+        )
+        try:
+            auth = YandexAuth(org_id=request_org, cloud_org_id=request_cloud)
+            assert await client._build_headers(auth) == {
+                "Authorization": "OAuth token",
+                header: "override",
+            }
+        finally:
+            await client.close()
+
     async def test_auth_org_id_overrides_client_org_id(self):
         client = TrackerClient(token="test-token", org_id="client-org")
 

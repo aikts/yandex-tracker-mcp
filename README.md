@@ -724,7 +724,9 @@ or
 claude mcp add --transport http yandex-tracker "http://localhost:8000/mcp/?orgId=org_id&"
 ```
 
-The configuration resource is listed as the `tracker-mcp://configuration{?cloudOrgId,orgId}` template. The plain URI still works. Pass `cloudOrgId` or `orgId` in the resource URI to override the organization for that read.
+Pass either `orgId` or `cloudOrgId` in the MCP connection URL to override the server's organization, including when switching between organization types.
+
+The configuration resource is listed as the `tracker-mcp://configuration{?cloudOrgId,orgId}` template. The plain URI reports the connection's effective organization. An organization in the resource URI takes precedence for that read only.
 
 You may also skip configuring global `TRACKER_TOKEN` environment variable if you use the OAuth 2.0 flow over HTTP (see below).
 

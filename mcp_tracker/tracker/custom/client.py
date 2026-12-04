@@ -29,6 +29,7 @@ from yandex.cloud.iam.v1.iam_token_service_pb2 import CreateIamTokenRequest
 from yandex.cloud.iam.v1.iam_token_service_pb2_grpc import IamTokenServiceStub
 from yarl import URL
 
+from mcp_tracker.tracker.custom.auth import resolve_organization
 from mcp_tracker.tracker.custom.entity_attachment_paths import (
     entity_attachment_id,
     entity_download_url,
@@ -425,16 +426,10 @@ class TrackerClient(
 
         headers = {"Authorization": auth_header}
 
-        # Handle org_id logic
-        org_id = auth.org_id if auth and auth.org_id else self._org_id
-        cloud_org_id = (
-            auth.cloud_org_id if auth and auth.cloud_org_id else self._cloud_org_id
+        org_id, cloud_org_id = resolve_organization(
+            (auth.org_id, auth.cloud_org_id) if auth else (None, None),
+            (self._org_id, self._cloud_org_id),
         )
-
-        if org_id and cloud_org_id:
-            raise TrackerAuthConfigError(
-                "Only one of org_id or cloud_org_id should be provided."
-            )
 
         if org_id:
             headers["X-Org-ID"] = org_id

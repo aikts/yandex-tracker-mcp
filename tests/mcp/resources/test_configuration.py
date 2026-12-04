@@ -2,9 +2,15 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 
+import httpx2
 import pytest
 from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+from mcp.server.mcpserver import MCPServer
+from mcp.shared.exceptions import MCPError
 from mcp.types import TextResourceContents
+
+from mcp_tracker.mcp.context import AppContext
 
 CONFIGURATION_URI = "tracker-mcp://configuration"
 
@@ -56,25 +62,41 @@ class TestConfigurationResource:
         assert configuration["org_id"] == "test-org"
 
     @pytest.mark.parametrize(
-        ("query", "field", "other_field", "other_value"),
+        ("query", "expected_org", "expected_cloud"),
         [
-            ("?cloudOrgId=from-uri", "cloud_org_id", "org_id", "test-org"),
-            ("?orgId=from-uri", "org_id", "cloud_org_id", None),
+            ("", None, "from-http"),
+            ("?orgId=from-uri", "from-uri", None),
+            ("?cloudOrgId=from-uri", None, "from-uri"),
         ],
-        ids=["cloudOrgId", "orgId"],
+        ids=["http-over-server", "uri-over-http", "uri-cloud"],
     )
-    async def test_query_variable_overrides_the_organization(
+    async def test_organization_precedence(
         self,
-        client_session: Client,
+        mcp_server: MCPServer[AppContext],
         query: str,
-        field: str,
-        other_field: str,
-        other_value: str | None,
+        expected_org: str | None,
+        expected_cloud: str | None,
     ) -> None:
-        """The resource is a template: a query variable in the URI wins over
-        settings, and the other organization field keeps its settings value."""
-        result = await client_session.read_resource(f"{CONFIGURATION_URI}{query}")
+        app = mcp_server.streamable_http_app(stateless_http=True, json_response=True)
+        async with (
+            app.router.lifespan_context(app),
+            httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app)) as http,
+            Client(
+                streamable_http_client(
+                    "http://localhost:8000/mcp?cloudOrgId=from-http", http_client=http
+                )
+            ) as client,
+        ):
+            result = await client.read_resource(f"{CONFIGURATION_URI}{query}")
 
         configuration = json.loads(_configuration_text(result.contents))
-        assert configuration[field] == "from-uri"
-        assert configuration[other_field] == other_value
+        assert configuration["org_id"] == expected_org
+        assert configuration["cloud_org_id"] == expected_cloud
+
+    async def test_rejects_two_explicit_organizations(
+        self, client_session: Client
+    ) -> None:
+        with pytest.raises(MCPError, match="Only one of org_id or cloud_org_id"):
+            await client_session.read_resource(
+                f"{CONFIGURATION_URI}?orgId=one&cloudOrgId=two"
+            )

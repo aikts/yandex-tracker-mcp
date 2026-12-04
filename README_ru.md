@@ -721,7 +721,9 @@ claude mcp add --transport http yandex-tracker "http://localhost:8000/mcp/?cloud
 claude mcp add --transport http yandex-tracker "http://localhost:8000/mcp/?orgId=org_id&"
 ```
 
-Ресурс конфигурации доступен в списке шаблонов как `tracker-mcp://configuration{?cloudOrgId,orgId}`. URI без параметров по-прежнему работает. Передайте `cloudOrgId` или `orgId` в URI ресурса, чтобы переопределить организацию для этого запроса.
+Передайте один параметр `orgId` или `cloudOrgId` в URL подключения к MCP, чтобы переопределить организацию сервера. Так можно сменить и тип организации.
+
+Ресурс конфигурации доступен в списке шаблонов как `tracker-mcp://configuration{?cloudOrgId,orgId}`. URI без параметров возвращает организацию текущего подключения. Организация в URI ресурса имеет приоритет только для этого чтения.
 
 Вы также можете пропустить настройку глобальной переменной окружения `TRACKER_TOKEN`, если используете OAuth 2.0 через HTTP (см. ниже).
 

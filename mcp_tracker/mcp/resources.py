@@ -1,9 +1,12 @@
 from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ResourceError
 from pydantic import BaseModel
 
 from mcp_tracker.mcp.context import AppContext
 from mcp_tracker.mcp.utils import get_yandex_auth
 from mcp_tracker.settings import Settings
+from mcp_tracker.tracker.custom.auth import resolve_organization
+from mcp_tracker.tracker.custom.errors import TrackerAuthConfigError
 
 
 class YandexTrackerMCPConfigurationResponse(BaseModel):
@@ -33,12 +36,18 @@ def register_resources(settings: Settings, mcp: MCPServer[AppContext]) -> None:
         orgId: str | None = None,
     ) -> YandexTrackerMCPConfigurationResponse:
         auth = await get_yandex_auth(ctx)
+        try:
+            org_id, cloud_org_id = resolve_organization(
+                (orgId, cloudOrgId),
+                (auth.org_id, auth.cloud_org_id),
+                (settings.tracker_org_id, settings.tracker_cloud_org_id),
+            )
+        except TrackerAuthConfigError as exc:
+            raise ResourceError(str(exc)) from exc
 
         return YandexTrackerMCPConfigurationResponse(
-            cloud_org_id=cloudOrgId
-            or auth.cloud_org_id
-            or settings.tracker_cloud_org_id,
-            org_id=orgId or auth.org_id or settings.tracker_org_id,
+            cloud_org_id=cloud_org_id,
+            org_id=org_id,
             read_only=settings.tracker_read_only,
             cache_enabled=settings.tools_cache_enabled,
             entities_enabled=settings.tracker_entities_enabled,

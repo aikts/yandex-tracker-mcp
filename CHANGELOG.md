@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
+- **Organization selection** — a client's organization overrides the server default even when switching between `orgId` and `cloudOrgId` ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
 - **Move confirmation** — `issue_move` can ask for confirmation over stateless HTTP on MCP 2026-07-28 ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
 - **Streamable HTTP** — reuse the Tracker client and its connection pool across requests ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
 - **OAuth refresh** — preserve the resource from the original grant and use the configured Yandex OAuth issuer ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
