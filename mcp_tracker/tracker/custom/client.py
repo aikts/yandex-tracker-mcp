@@ -21,7 +21,14 @@ from urllib.parse import quote
 
 import jwt
 import yandexcloud
-from aiohttp import ClientError, ClientResponse, ClientSession, ClientTimeout, FormData
+from aiohttp import (
+    ClientError,
+    ClientResponse,
+    ClientSession,
+    ClientTimeout,
+    DummyCookieJar,
+    FormData,
+)
 from aiohttp.payload import AsyncIterablePayload
 from opentelemetry import trace
 from pydantic import BaseModel, Field, RootModel
@@ -391,6 +398,7 @@ class TrackerClient(
         self._session = ClientSession(
             base_url=self._base_url,
             timeout=ClientTimeout(total=timeout),
+            cookie_jar=DummyCookieJar(),
         )
 
     async def prepare(self):

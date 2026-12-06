@@ -165,7 +165,6 @@ class RedisOAuthStore(OAuthStore):
                 client_id=client_id,
                 scopes=scopes,
                 expires_at=current_time + self._refresh_token_ttl,
-                resource=resource,
             )
             await self._cache.set(
                 self._refresh_token_key(token.refresh_token),

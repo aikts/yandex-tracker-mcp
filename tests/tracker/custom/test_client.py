@@ -1,7 +1,7 @@
 import subprocess
 import sys
 
-from aiohttp import ClientSession
+from aiohttp import ClientSession, DummyCookieJar
 from pytest_mock import MockerFixture
 
 from mcp_tracker.tracker.custom.client import (
@@ -25,6 +25,11 @@ def test_tracker_client_imports_without_the_server() -> None:
 
 
 class TestTrackerClientInit:
+    async def test_shared_session_disables_cookies(
+        self, tracker_client: TrackerClient
+    ) -> None:
+        assert isinstance(tracker_client._session.cookie_jar, DummyCookieJar)
+
     async def test_init_with_oauth_token(self):
         client = TrackerClient(
             token="test-oauth-token",

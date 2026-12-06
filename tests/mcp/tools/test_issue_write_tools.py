@@ -17,11 +17,14 @@ from mcp.types import (
     ElicitRequestParams,
     ElicitResult,
     FormElicitationCapability,
+    InputRequiredResult,
     TextContent,
     UrlElicitationCapability,
 )
+from pydantic import SecretStr
 
 from mcp_tracker.mcp.context import AppContext
+from mcp_tracker.mcp.server import create_mcp_server
 from mcp_tracker.mcp.tools import _attachment_file
 from mcp_tracker.mcp.tools.issue_write import IssueMoveOptions, _move_options_resolver
 from mcp_tracker.settings import Settings
@@ -40,7 +43,11 @@ from mcp_tracker.tracker.proto.types.issues import (
     Worklog,
 )
 from mcp_tracker.tracker.proto.types.queues import Queue
-from tests.mcp.conftest import get_tool_result_content, safe_client_session
+from tests.mcp.conftest import (
+    get_tool_result_content,
+    make_test_lifespan,
+    safe_client_session,
+)
 
 # The shapes a client can declare `elicitation` in, oldest first: a bare `{}`
 # predates the form/url modes and means form support.
@@ -1122,6 +1129,44 @@ class TestIssueMoveToQueue:
             initial_status=False,
             auth=YandexAuth(org_id="request-org", token="request-token"),
         )
+
+    async def test_confirm_move_on_another_replica(
+        self,
+        test_settings: Settings,
+        mock_app_context: AppContext,
+        mock_issues_protocol: AsyncMock,
+    ) -> None:
+        test_settings.mcp_request_state_key = SecretStr("fixture-" * 5)
+        lifespan = make_test_lifespan(mock_app_context)
+        args = {"issue_id": "TEST-1", "queue": "NEW"}
+        accepted = ElicitResult(action="accept", content={})
+        mock_issues_protocol.issue_move.return_value = Issue.model_construct(
+            key="NEW-2"
+        )
+
+        async with elicit_client_session(
+            create_mcp_server(test_settings, lifespan), accepted
+        ) as first:
+            prompt = await first.session.call_tool(
+                "issue_move", args, allow_input_required=True
+            )
+        assert isinstance(prompt, InputRequiredResult)
+        assert prompt.request_state
+        assert prompt.input_requests
+        (question,) = prompt.input_requests
+        mock_issues_protocol.issue_move.assert_not_awaited()
+
+        async with elicit_client_session(
+            create_mcp_server(test_settings, lifespan), accepted
+        ) as second:
+            result = await second.call_tool(
+                "issue_move",
+                args,
+                request_state=prompt.request_state,
+                input_responses={question: accepted},
+            )
+        assert not result.is_error
+        mock_issues_protocol.issue_move.assert_awaited_once()
 
     async def test_elicitation_accept_empty_uses_seeded_values(
         self,

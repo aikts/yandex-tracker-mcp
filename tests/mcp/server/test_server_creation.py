@@ -11,28 +11,15 @@ from tests.mcp.conftest import create_test_settings, make_test_lifespan
 from tests.test_release_metadata import VERSION
 
 
-@pytest.mark.parametrize(
-    ("strict", "resource", "expected_status"),
-    [
-        (False, None, 200),
-        (True, None, 401),
-        (True, "http://127.0.0.1:8000/another-mcp", 401),
-        (True, "http://127.0.0.1:8000/mcp", 200),
-    ],
-)
-async def test_http_oauth_resource_binding(
-    mock_app_context: AppContext,
-    monkeypatch: pytest.MonkeyPatch,
-    strict: bool,
-    resource: str | None,
-    expected_status: int,
+async def test_http_oauth_accepts_existing_token(
+    mock_app_context: AppContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = InMemoryOAuthStore()
     await store.save_oauth_token(
         OAuthToken.model_construct(access_token="test-token", expires_in=600),
         "test-client",
         [],
-        resource,
+        None,
     )
     monkeypatch.setattr("mcp_tracker.mcp.server.InMemoryOAuthStore", lambda: store)
     settings = create_test_settings().model_copy(
@@ -42,7 +29,6 @@ async def test_http_oauth_resource_binding(
             "oauth_client_id": "test-client",
             "oauth_client_secret": "fixture",
             "oauth_use_scopes": False,
-            "oauth_validate_token_resource": strict,
             "mcp_server_public_url": AnyHttpUrl("http://127.0.0.1:8000"),
         }
     )
@@ -72,11 +58,10 @@ async def test_http_oauth_resource_binding(
                 },
             },
         )
-        assert response.status_code == expected_status
-        if strict:
-            metadata = await http.get("/.well-known/oauth-protected-resource/mcp")
-            assert metadata.status_code == 200
-            assert metadata.json()["resource"] == "http://127.0.0.1:8000/mcp"
+        assert response.status_code == 200
+        metadata = await http.get("/.well-known/oauth-protected-resource")
+        assert metadata.status_code == 200
+        assert metadata.json()["resource"] == "http://127.0.0.1:8000/"
 
 
 # Read-only tool names (35 tools) - always registered

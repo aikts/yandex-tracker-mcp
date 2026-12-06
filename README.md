@@ -779,10 +779,6 @@ Tracker scopes `tracker:read` and `tracker:write` - or `tracker:read` alone when
 `OAUTH_USE_SCOPES=false` drops scopes from the flow entirely, which is what Yandex Cloud federation
 requires.
 
-##### OAuth Resource Binding
-
-Set `OAUTH_VALIDATE_TOKEN_RESOURCE=true` to require tokens issued for the advertised MCP endpoint. Set `MCP_SERVER_PUBLIC_URL` to the server's public base URL. The advertised resource appends `/mcp` for Streamable HTTP or `/sse` for SSE. Clients must send that resource when authorizing. Refreshes preserve the original resource. Users with an existing grant for a different URL or with no resource must reconnect and authorize again after enabling this setting. The default `false` keeps those grants working during migration.
-
 #### Setting Up Yandex OAuth Application
 
 1. Go to [Yandex OAuth](https://oauth.yandex.ru/) and create a new application
@@ -1058,6 +1054,7 @@ TRACKER_ATTACHMENT_INLINE_MAX_BYTES=1048576  # Inline content limit (1 MiB)
 HOST=0.0.0.0                              # Default: 0.0.0.0
 PORT=8000                                 # Default: 8000
 TRANSPORT=stdio                           # Options: stdio, streamable-http, sse
+# MCP_REQUEST_STATE_KEY=<shared-secret>    # Set the same value on every HTTP replica
 
 # Redis connection settings (used for caching and OAuth store)
 REDIS_ENDPOINT=localhost                  # Default: localhost
@@ -1072,7 +1069,6 @@ TOOLS_CACHE_REDIS_TTL=3600                # Default: 3600 seconds (1 hour)
 
 # OAuth 2.0 Authentication (optional)
 OAUTH_ENABLED=true                        # Default: false
-OAUTH_VALIDATE_TOKEN_RESOURCE=false      # Optional binding to the MCP endpoint
 OAUTH_STORE=redis                         # Options: memory, redis (default: memory)
 OAUTH_SERVER_URL=https://oauth.yandex.ru  # Default: https://oauth.yandex.ru (use https://auth.yandex.cloud/oauth for federation)
 OAUTH_TOKEN_TYPE=<Bearer|OAuth|<empty>>   # Default: <empty> (required to be Bearer for Yandex Cloud federation)
@@ -1082,6 +1078,12 @@ OAUTH_CLIENT_SECRET=your_oauth_secret     # Required when OAuth enabled
 MCP_SERVER_PUBLIC_URL=https://your.server.com  # Required when OAuth enabled
 TRACKER_READ_ONLY=true                    # Default: false - Disable all write tools for the whole instance
 ```
+
+### Confirmations across server replicas
+
+For Streamable HTTP deployments with multiple workers or replicas, set `MCP_REQUEST_STATE_KEY` to the same secret on every instance. Generate it once with `python -c "import secrets; print(secrets.token_hex(32))"` and store it in your deployment's secret manager. The client carries the encrypted confirmation state between requests, so any replica with the key can complete an `issue_move` confirmation. This works independently of Redis and OAuth.
+
+When the variable is unset, each server instance generates a temporary key at startup. A restart or a request routed to another instance then requires the user to start the confirmation again. Replacing a configured key also invalidates pending confirmations.
 
 ### Attachments
 

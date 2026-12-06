@@ -4,7 +4,7 @@ from typing import Annotated, Any, Literal, Self
 
 from aiocache import Cache
 from aiocache.serializers import PickleSerializer
-from pydantic import AnyHttpUrl, Field, field_validator, model_validator
+from pydantic import AnyHttpUrl, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -21,6 +21,14 @@ class Settings(BaseSettings):
     port: int = 8000
     transport: Literal["stdio", "sse", "streamable-http"] = "stdio"
     mcp_http_json_response: bool = True
+    mcp_request_state_key: SecretStr | None = Field(
+        default=None,
+        min_length=32,
+        repr=False,
+        exclude=True,
+        description="Shared secret for MCP request confirmations across server instances. "
+        "Defaults to a temporary key per instance.",
+    )
     tracker_api_base_url: str = "https://api.tracker.yandex.net"
     # Total per-request budget for a Tracker API call. Deep pagination and wide
     # queries are the slow cases; raise this rather than let them time out.
@@ -67,7 +75,6 @@ class Settings(BaseSettings):
     tools_cache_redis_ttl: int | None = 3600
 
     oauth_enabled: bool = False
-    oauth_validate_token_resource: bool = False
     oauth_store: Literal["redis", "memory"] = "memory"
     oauth_server_url: AnyHttpUrl = AnyHttpUrl("https://oauth.yandex.ru")
     oauth_use_scopes: bool = True

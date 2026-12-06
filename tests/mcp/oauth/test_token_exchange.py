@@ -2,8 +2,9 @@ import time
 from unittest.mock import Mock
 
 import pytest
+import yarl
 from aioresponses import aioresponses
-from mcp.server.auth.provider import AccessToken, RefreshToken, TokenError
+from mcp.server.auth.provider import AccessToken, RefreshToken
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import AnyHttpUrl
 
@@ -87,57 +88,6 @@ class TestExchangeAuthorizationCode:
 
 
 class TestRefreshToken:
-    @pytest.mark.parametrize("resource", [None, "https://example.com/another-mcp"])
-    async def test_strict_refresh_requires_a_new_grant_for_old_tokens(
-        self,
-        resource_bound_provider: YandexOAuthAuthorizationServerProvider,
-        mock_store: Mock,
-        client: OAuthClientInformationFull,
-        resource: str | None,
-    ) -> None:
-        refresh_token = RefreshToken.model_construct(
-            token="old", client_id="test_client_id", scopes=[], resource=resource
-        )
-        with aioresponses() as upstream, pytest.raises(TokenError) as error:
-            await resource_bound_provider.exchange_refresh_token(
-                client, refresh_token, []
-            )
-        assert error.value.error == "invalid_grant"
-        assert not upstream.requests
-        mock_store.revoke_refresh_token.assert_not_awaited()
-
-    async def test_strict_refresh_preserves_the_resource_and_uses_configured_issuer(
-        self,
-        resource_bound_provider: YandexOAuthAuthorizationServerProvider,
-        mock_store: Mock,
-        client: OAuthClientInformationFull,
-    ) -> None:
-        refresh_token = RefreshToken.model_construct(
-            token="old",
-            client_id="test_client_id",
-            scopes=[],
-            resource="https://example.com/mcp/",
-        )
-        with aioresponses() as upstream:
-            upstream.post(
-                "https://auth.yandex.cloud/oauth/token",
-                payload={
-                    "access_token": "new",
-                    "refresh_token": "rotated",
-                    "token_type": "Bearer",
-                    "expires_in": 600,
-                },
-            )
-            result = await resource_bound_provider.exchange_refresh_token(
-                client, refresh_token, []
-            )
-        mock_store.save_oauth_token.assert_awaited_once_with(
-            token=result,
-            client_id="test_client_id",
-            scopes=[],
-            resource=refresh_token.resource,
-        )
-
     async def test_load_refresh_token(
         self,
         provider: YandexOAuthAuthorizationServerProvider,
@@ -158,10 +108,16 @@ class TestRefreshToken:
 
     async def test_exchange_success(
         self,
-        provider: YandexOAuthAuthorizationServerProvider,
         mock_store: Mock,
         client: OAuthClientInformationFull,
     ) -> None:
+        provider = YandexOAuthAuthorizationServerProvider(
+            client_id="test_client_id",
+            client_secret="test_client_secret",
+            server_url=yarl.URL("https://example.com"),
+            yandex_oauth_issuer=yarl.URL("https://auth.yandex.cloud/oauth"),
+            store=mock_store,
+        )
         mock_refresh_token = RefreshToken(
             token="test_refresh_token",
             client_id="test_client_id",
@@ -177,7 +133,7 @@ class TestRefreshToken:
 
         with aioresponses() as m:
             m.post(
-                "https://oauth.yandex.ru/token",
+                "https://auth.yandex.cloud/oauth/token",
                 payload=mock_token,
                 status=200,
             )

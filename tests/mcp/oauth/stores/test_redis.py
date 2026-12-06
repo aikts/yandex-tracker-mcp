@@ -334,7 +334,6 @@ class TestRedisOAuthStoreTokens:
         assert refresh_token_data.token == "test-refresh-token"
         assert refresh_token_data.client_id == client_id
         assert refresh_token_data.scopes == scopes
-        assert refresh_token_data.resource == resource
         assert refresh_token_call[1]["ttl"] == 31 * 24 * 60 * 60
 
         # Check mapping call (stores hash of access token, not raw token)

@@ -191,6 +191,7 @@ Organization (one required):
 - `TRACKER_ORG_ID`: For on-premise
 
 Optional:
+- `MCP_REQUEST_STATE_KEY`: Shared secret for MCP confirmations across HTTP workers and restarts. Generate once with `python -c "import secrets; print(secrets.token_hex(32))"` and supply the same value to each replica. When omitted, the SDK generates a temporary key per server instance.
 - `TRACKER_LIMIT_QUEUES`: Restrict access to specific queues (allow-list, reads and writes).
 - `TRACKER_READ_ONLY`: When `true`, disables all write tools (the `*_write.py` modules)
 - `TRACKER_READ_ONLY_QUEUES`: Per-queue read-only allow-list. Write tools stay registered, but mutating calls targeting a listed queue are rejected via `check_*_access(..., write=True)` in `_access.py`; reads still work.

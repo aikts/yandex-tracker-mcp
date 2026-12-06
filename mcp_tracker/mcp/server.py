@@ -6,10 +6,9 @@ from typing import Any
 
 import yarl
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions
-from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver import Context, MCPServer, RequestStateSecurity
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import CallToolResult, InputRequiredResult
-from pydantic import AnyHttpUrl
 
 from mcp_tracker.mcp.context import AppContext
 from mcp_tracker.mcp.oauth.provider import YandexOAuthAuthorizationServerProvider
@@ -215,30 +214,21 @@ def create_mcp_server(
             else:
                 scopes = ["tracker:read", "tracker:write"]
 
-        server_url = yarl.URL(str(settings.mcp_server_public_url))
-        resource_url = settings.mcp_server_public_url
-        if settings.oauth_validate_token_resource:
-            endpoint = "sse" if settings.transport == "sse" else "mcp"
-            resource_url = AnyHttpUrl(str(server_url / endpoint))
-
         auth_server_provider = YandexOAuthAuthorizationServerProvider(
             client_id=settings.oauth_client_id,
             client_secret=settings.oauth_client_secret,
-            server_url=server_url,
+            server_url=yarl.URL(str(settings.mcp_server_public_url)),
             yandex_oauth_issuer=yarl.URL(str(settings.oauth_server_url)),
             store=oauth_store,
             scopes=scopes,
             use_scopes=settings.oauth_use_scopes,
-            required_resource=resource_url
-            if settings.oauth_validate_token_resource
-            else None,
         )
 
         auth_settings = AuthSettings(
             issuer_url=settings.mcp_server_public_url,
             required_scopes=scopes,
-            resource_server_url=resource_url,
-            validate_token_resource=settings.oauth_validate_token_resource,
+            resource_server_url=settings.mcp_server_public_url,
+            validate_token_resource=False,
             client_registration_options=ClientRegistrationOptions(
                 enabled=True,
                 valid_scopes=scopes,
@@ -269,6 +259,13 @@ def create_mcp_server(
         name="Yandex Tracker MCP Server",
         instructions=f"{instructions}\n## Local file uploads\n\n{upload_instructions}",
         version=_package_version(),
+        request_state_security=(
+            RequestStateSecurity(
+                keys=[settings.mcp_request_state_key.get_secret_value()]
+            )
+            if settings.mcp_request_state_key is not None
+            else None
+        ),
         lifespan=lifespan,
         auth_server_provider=auth_server_provider,
         auth=auth_settings,

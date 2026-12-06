@@ -9,14 +9,14 @@ All notable changes to this project will be documented in this file.
 - **Attachment progress** — report transferred bytes to clients that request progress ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
   - Set `MCP_HTTP_JSON_RESPONSE=false` for progress and cancellation over Streamable HTTP on MCP 2026-07-28.
 - **OpenTelemetry tracing** — export MCP and Tracker HTTP spans to an OTLP/HTTP collector ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
-- **OAuth resource validation** — opt in to accepting only tokens issued for this MCP endpoint with `OAUTH_VALIDATE_TOKEN_RESOURCE=true` ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
 
 ### Bug Fixes
 
 - **Organization selection** — a client's organization overrides the server default even when switching between `orgId` and `cloudOrgId` ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
 - **Move confirmation** — `issue_move` can ask for confirmation over stateless HTTP on MCP 2026-07-28 ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
-- **Streamable HTTP** — reuse the Tracker client and its connection pool across requests ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
-- **OAuth refresh** — preserve the resource from the original grant and use the configured Yandex OAuth issuer ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
+  - Set `MCP_REQUEST_STATE_KEY` on all replicas to complete confirmations across workers and restarts.
+- **Streamable HTTP** — reuse the Tracker connection pool across requests and keep cookies out of shared sessions ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
+- **OAuth refresh** — refresh tokens at the configured Yandex OAuth issuer, including Yandex Cloud federation ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
 
 ### Internal
 

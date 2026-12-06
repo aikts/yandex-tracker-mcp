@@ -47,17 +47,3 @@ def client() -> OAuthClientInformationFull:
         response_types=["code"],
         scope="tracker:read",
     )
-
-
-@pytest.fixture
-def resource_bound_provider(
-    mock_store: Mock,
-) -> YandexOAuthAuthorizationServerProvider:
-    return YandexOAuthAuthorizationServerProvider(
-        client_id="test_client_id",
-        client_secret="test_client_secret",
-        server_url=yarl.URL("https://example.com"),
-        yandex_oauth_issuer=yarl.URL("https://auth.yandex.cloud/oauth"),
-        store=mock_store,
-        required_resource=AnyHttpUrl("https://example.com/mcp"),
-    )
