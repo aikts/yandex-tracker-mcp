@@ -306,7 +306,7 @@ class YandexOAuthAuthorizationServerProvider(
 
         async with aiohttp.ClientSession() as sess:
             async with sess.post(
-                "https://oauth.yandex.ru/token", data=form
+                self._yandex_oauth_issuer / "token", data=form
             ) as response:
                 if response.status != 200:
                     raise ValueError("Failed to refresh token")

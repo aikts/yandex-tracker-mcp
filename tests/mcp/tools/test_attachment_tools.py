@@ -15,12 +15,16 @@ from unittest.mock import AsyncMock
 from uuid import UUID
 
 import anyio
+import httpx2
 import pytest
 from aiohttp import ClientOSError
 from anyio import AsyncFile
-from mcp.client.session import ClientSession
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+from mcp.server.mcpserver import MCPServer
 from mcp.types import BlobResourceContents, EmbeddedResource, ImageContent, TextContent
 
+from mcp_tracker.mcp.context import AppContext
 from mcp_tracker.mcp.errors import TrackerError
 from mcp_tracker.mcp.tools import _attachment_file
 from mcp_tracker.mcp.tools._attachment_file import (
@@ -102,7 +106,7 @@ def mock_download(mock_issues_protocol: AsyncMock) -> AttachmentDownload:
     ],
 )
 async def test_inline_content(
-    client_session: ClientSession,
+    client_session: Client,
     mock_issues_protocol: AsyncMock,
     mime: str,
     charset: str | None,
@@ -126,12 +130,12 @@ async def test_inline_content(
     mock_issues_protocol.issue_open_attachment.side_effect = open_download
     result = await client_session.call_tool("issue_get_attachment_content", PARAMS)
 
-    assert not result.isError
-    assert result.structuredContent is None
+    assert not result.is_error
+    assert result.structured_content is None
     _, content = result.content
     if expected == "image":
         assert isinstance(content, ImageContent)
-        assert content.mimeType == ("image/jpeg" if mime == "image/jpg" else mime)
+        assert content.mime_type == ("image/jpeg" if mime == "image/jpg" else mime)
         assert base64.b64decode(content.data) == payload
     elif expected == "blob":
         assert isinstance(content, EmbeddedResource)
@@ -153,24 +157,34 @@ async def test_inline_content(
     "tool", ["issue_get_attachment_content", "issue_download_attachment_local"]
 )
 async def test_download_respects_queue_allow_list(
-    client_session_with_limits: ClientSession,
+    client_session_with_limits: Client,
     mock_issues_protocol: AsyncMock,
     tool: str,
 ) -> None:
     result = await client_session_with_limits.call_tool(tool, PARAMS)
-    assert result.isError
+    assert result.is_error
     mock_issues_protocol.issue_open_attachment.assert_not_called()
 
 
+@pytest.mark.parametrize("request_progress", [False, True])
 async def test_local_download_path_can_be_uploaded(
-    client_session: ClientSession,
+    client_session: Client,
     mock_issues_protocol: AsyncMock,
     mock_download: AttachmentDownload,
     upload_root: Path,
     sample_attachment: IssueAttachment,
+    request_progress: bool,
 ) -> None:
-    result = await client_session.call_tool("issue_download_attachment_local", PARAMS)
-    assert not result.isError
+    updates: list[tuple[float, float | None]] = []
+
+    async def report(progress: float, total: float | None, message: str | None) -> None:
+        updates.append((progress, total))
+
+    callback = report if request_progress else None
+    result = await client_session.call_tool(
+        "issue_download_attachment_local", PARAMS, progress_callback=callback
+    )
+    assert not result.is_error
     content = get_tool_result_content(result)
     path = content["file_path"]
     assert not Path(path).is_absolute()
@@ -178,6 +192,8 @@ async def test_local_download_path_can_be_uploaded(
     assert content["mime_type"] == "image/png"
     assert content["size"] == 12
     assert (upload_root / path).read_bytes() == b"first second"
+    assert updates == ([(5, None), (12, None)] if request_progress else [])
+    updates.clear()
     mock_issues_protocol.issue_open_attachment.assert_called_once_with(
         "TEST-123",
         "17",
@@ -196,14 +212,96 @@ async def test_local_download_path_can_be_uploaded(
 
     mock_issues_protocol.issue_add_attachment.side_effect = receive
     uploaded = await client_session.call_tool(
-        "issue_add_attachment_local", {"issue_id": "TEST-123", "file_path": path}
+        "issue_add_attachment_local",
+        {"issue_id": "TEST-123", "file_path": path},
+        progress_callback=callback,
     )
-    assert not uploaded.isError
+    assert not uploaded.is_error
+    assert updates == ([(12, 12)] if request_progress else [])
+
+
+async def test_client_cancellation_removes_partial_download(
+    mcp_server: MCPServer[AppContext],
+    mock_issues_protocol: AsyncMock,
+    upload_root: Path,
+) -> None:
+    first_write = anyio.Event()
+    stream_closed = anyio.Event()
+
+    async def chunks() -> AsyncIterator[bytes]:
+        yield b"first"
+        await anyio.sleep_forever()
+
+    @asynccontextmanager
+    async def open_download(
+        *_args: object, **_kwargs: object
+    ) -> AsyncIterator[AttachmentDownload]:
+        try:
+            yield AttachmentDownload(
+                IssueAttachment.model_construct(id="17", name="fixture"),
+                "application/octet-stream",
+                None,
+                chunks(),
+            )
+        finally:
+            stream_closed.set()
+
+    async def report(progress: float, total: float | None, message: str | None) -> None:
+        assert progress == 5
+        first_write.set()
+
+    mock_issues_protocol.issue_open_attachment.side_effect = open_download
+    async with Client(mcp_server) as client:
+
+        async def download() -> None:
+            await client.call_tool(
+                "issue_download_attachment_local", PARAMS, progress_callback=report
+            )
+
+        with anyio.fail_after(5):
+            async with anyio.create_task_group() as group:
+                group.start_soon(download)
+                await first_write.wait()
+                group.cancel_scope.cancel()
+            await stream_closed.wait()
+    assert list(upload_root.iterdir()) == []
+
+
+@pytest.mark.parametrize("json_response", [False, True])
+async def test_inline_progress_over_http(
+    mcp_server: MCPServer[AppContext],
+    mock_download: AttachmentDownload,
+    json_response: bool,
+) -> None:
+    updates: list[float] = []
+
+    async def report(progress: float, total: float | None, message: str | None) -> None:
+        updates.append(progress)
+
+    app = mcp_server.streamable_http_app(
+        stateless_http=True, json_response=json_response
+    )
+    async with (
+        app.router.lifespan_context(app),
+        httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app)) as http,
+    ):
+        transport = streamable_http_client(
+            "http://127.0.0.1:8000/mcp", http_client=http
+        )
+        async with Client(
+            transport, mode="2026-07-28", read_timeout_seconds=5
+        ) as client:
+            result = await client.call_tool(
+                "issue_get_attachment_content", PARAMS, progress_callback=report
+            )
+
+    assert not result.is_error
+    assert updates == ([] if json_response else [5, 12])
 
 
 @pytest.mark.parametrize("write_tool", ["issue_add_comment", "issue_update_comment"])
 async def test_local_attachment_can_be_attached_to_a_comment(
-    client_session: ClientSession,
+    client_session: Client,
     mock_issues_protocol: AsyncMock,
     mock_attachments_protocol: AsyncMock,
     upload_root: Path,
@@ -233,7 +331,7 @@ async def test_local_attachment_can_be_attached_to_a_comment(
         "attachment_add_temporary_local",
         {"file_path": "report.png"},
     )
-    assert not staged.isError
+    assert not staged.is_error
     attachment_id = get_tool_result_content(staged)["id"]
     args: dict[str, str | int | list[str]] = {
         "issue_id": "TEST-123",
@@ -245,13 +343,13 @@ async def test_local_attachment_can_be_attached_to_a_comment(
 
     result = await client_session.call_tool(write_tool, args)
 
-    assert not result.isError
+    assert not result.is_error
     assert write.call_args.kwargs["attachment_ids"] == ["4159"]
     assert get_tool_result_content(result)["attachments"][0]["id"] == "17"
 
 
 async def test_staged_file_can_be_attached_at_issue_creation(
-    client_session: ClientSession,
+    client_session: Client,
     mock_issues_protocol: AsyncMock,
     mock_attachments_protocol: AsyncMock,
     upload_root: Path,
@@ -267,20 +365,20 @@ async def test_staged_file_can_be_attached_at_issue_creation(
         "attachment_add_temporary_local",
         {"file_path": "report.txt"},
     )
-    assert not staged.isError
+    assert not staged.is_error
     attachment_id = get_tool_result_content(staged)["id"]
     result = await client_session.call_tool(
         "issue_create",
         {"queue": "TEST", "summary": "New", "attachment_ids": [attachment_id]},
     )
-    assert not result.isError
+    assert not result.is_error
     assert mock_issues_protocol.issue_create.call_args.kwargs["attachment_ids"] == [
         "4159"
     ]
 
 
 async def test_staged_file_does_not_bypass_queue_access_on_issue_creation(
-    client_session_with_limits: ClientSession,
+    client_session_with_limits: Client,
     mock_issues_protocol: AsyncMock,
     mock_attachments_protocol: AsyncMock,
     upload_root: Path,
@@ -293,13 +391,13 @@ async def test_staged_file_does_not_bypass_queue_access_on_issue_creation(
         "attachment_add_temporary_local",
         {"file_path": "report.txt"},
     )
-    assert not staged.isError
+    assert not staged.is_error
     attachment_id = get_tool_result_content(staged)["id"]
     result = await client_session_with_limits.call_tool(
         "issue_create",
         {"queue": "RESTRICTED", "summary": "New", "attachment_ids": [attachment_id]},
     )
-    assert result.isError
+    assert result.is_error
     mock_issues_protocol.issue_create.assert_not_called()
 
 
@@ -510,33 +608,33 @@ async def test_junction_cannot_redirect_local_files(
 
 
 async def test_delete_issue_attachment(
-    client_session: ClientSession, mock_issues_protocol: AsyncMock
+    client_session: Client, mock_issues_protocol: AsyncMock
 ) -> None:
     result = await client_session.call_tool("issue_delete_attachment", PARAMS)
-    assert not result.isError
+    assert not result.is_error
     mock_issues_protocol.issue_delete_attachment.assert_awaited_once_with(
         "TEST-123", "17", auth=YandexAuth()
     )
 
 
 async def test_delete_attachment_respects_queue_allow_list(
-    client_session_with_limits: ClientSession, mock_issues_protocol: AsyncMock
+    client_session_with_limits: Client, mock_issues_protocol: AsyncMock
 ) -> None:
     result = await client_session_with_limits.call_tool(
         "issue_delete_attachment", PARAMS
     )
-    assert result.isError
+    assert result.is_error
     mock_issues_protocol.issue_delete_attachment.assert_not_awaited()
 
 
 @pytest.mark.parametrize("issue_id", ["readonly-1", "123"])
 async def test_delete_attachment_requires_a_writable_issue_key(
-    client_session_with_read_only_queues: ClientSession,
+    client_session_with_read_only_queues: Client,
     mock_issues_protocol: AsyncMock,
     issue_id: str,
 ) -> None:
     result = await client_session_with_read_only_queues.call_tool(
         "issue_delete_attachment", {**PARAMS, "issue_id": issue_id}
     )
-    assert result.isError
+    assert result.is_error
     mock_issues_protocol.issue_delete_attachment.assert_not_awaited()

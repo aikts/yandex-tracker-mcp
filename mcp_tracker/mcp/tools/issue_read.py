@@ -1,9 +1,8 @@
 """Issue read-only MCP tools."""
 
-from typing import Annotated, Any
+from typing import Annotated
 
-from mcp.server import FastMCP
-from mcp.server.fastmcp import Context
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import (
     EmbeddedResource,
     ImageContent,
@@ -25,7 +24,8 @@ from mcp_tracker.mcp.params import (
 )
 from mcp_tracker.mcp.tools._access import check_issue_access
 from mcp_tracker.mcp.tools._attachment_content import read_attachment_content
-from mcp_tracker.mcp.utils import get_yandex_auth, set_non_needed_fields_null
+from mcp_tracker.mcp.tools._attachment_progress import AttachmentProgress
+from mcp_tracker.mcp.utils import YandexAuthDependency, set_non_needed_fields_null
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.custom.issue_attachment_paths import (
     validate_attachment_issue_key,
@@ -49,7 +49,7 @@ from mcp_tracker.tracker.proto.types.issues import (
 from mcp_tracker.tracker.proto.types.pagination import PaginatedResult
 
 
-def register_issue_read_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
+def register_issue_read_tools(settings: Settings, mcp: MCPServer[AppContext]) -> None:
     """Register issue read-only tools."""
 
     @mcp.tool(
@@ -59,10 +59,11 @@ def register_issue_read_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         "included. To search instead, use `issues_find`. Comments, "
         "links, attachments, worklogs, checklist, changelog and transitions each have "
         "their own `issue_get_*` tool.",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     async def issue_get(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         include_description: Annotated[
             bool,
@@ -76,7 +77,7 @@ def register_issue_read_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
 
         issue = await ctx.request_context.lifespan_context.issues.issue_get(
             issue_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
         if not include_description:
@@ -89,10 +90,11 @@ def register_issue_read_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         description="Get a page of comments of a Yandex Tracker issue by its id. "
         "Returns the comments plus `next_cursor` - pass it back as `cursor` until it "
         "is null.",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     async def issue_get_comments(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         per_page: CursorPerPageParam = 50,
         cursor: CommentsCursorParam = None,
@@ -110,7 +112,7 @@ def register_issue_read_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             issue_id,
             per_page=per_page,
             cursor=cursor,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
         if fields is not None:
@@ -121,17 +123,18 @@ def register_issue_read_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
     @mcp.tool(
         title="Get Issue Links",
         description="Get a Yandex Tracker issue related links to other issues by its id",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     async def issue_get_links(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
     ) -> list[IssueLink]:
         check_issue_access(settings, issue_id)
 
         return await ctx.request_context.lifespan_context.issues.issues_get_links(
             issue_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -139,10 +142,11 @@ def register_issue_read_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         description="Find Yandex Tracker issues matching a Yandex Tracker Query (YQL) - not limited to "
         "queue/date, any indexed field can be used (assignee, status, tags, etc., see the `query` "
         "parameter for the full syntax).",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     async def issues_find(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         query: YTQuery,
         include_description: Annotated[
             bool,
@@ -178,7 +182,7 @@ def register_issue_read_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             per_page=per_page,
             page=page,
             fields=api_fields,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
         # A description asked for through `fields` is an explicit request for it,
@@ -197,25 +201,27 @@ def register_issue_read_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
     @mcp.tool(
         title="Count Issues",
         description="Get the count of Yandex Tracker issues matching a query.",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     async def issues_count(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         query: YTQuery,
     ) -> IssuesCount:
         count = await ctx.request_context.lifespan_context.issues.issues_count(
             query,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
         return IssuesCount(count=count)
 
     @mcp.tool(
         title="Get Issue Worklogs",
         description="Get worklogs of a Yandex Tracker issue by its id",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     async def issue_get_worklogs(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_ids: IssueIDs,
         fields: Annotated[
             list[WorklogFieldsEnum] | None,
@@ -233,7 +239,7 @@ def register_issue_read_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             worklogs = (
                 await ctx.request_context.lifespan_context.issues.issue_get_worklogs(
                     issue_id,
-                    auth=get_yandex_auth(ctx),
+                    auth=auth,
                 )
             )
             if fields is not None and worklogs:
@@ -245,10 +251,11 @@ def register_issue_read_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
     @mcp.tool(
         title="Get Issue Attachments",
         description="List files already attached to a Yandex Tracker issue and its comments (вложения задачи).",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     async def issue_get_attachments(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         fields: Annotated[
             list[AttachmentFieldsEnum] | None,
@@ -263,7 +270,7 @@ def register_issue_read_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         attachments = (
             await ctx.request_context.lifespan_context.issues.issue_get_attachments(
                 issue_id,
-                auth=get_yandex_auth(ctx),
+                auth=auth,
             )
         )
 
@@ -278,11 +285,12 @@ def register_issue_read_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         title="Get Issue Attachment Content",
         description="Read a Yandex Tracker issue attachment (вложение задачи) as an image, "
         "text or binary resource. Refuses files over TRACKER_ATTACHMENT_INLINE_MAX_BYTES.",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
         structured_output=False,
     )
     async def issue_get_attachment_content(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         attachment_id: AttachmentID,
     ) -> list[TextContent | ImageContent | EmbeddedResource]:
@@ -294,42 +302,45 @@ def register_issue_read_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
                 issue_id,
                 attachment_id,
                 max_bytes=settings.tracker_attachment_inline_max_bytes,
-                auth=get_yandex_auth(ctx),
+                auth=auth,
             ),
             resource_uri=f"tracker://issues/{issue_id}/attachments/{attachment_id}",
+            progress=AttachmentProgress(ctx.report_progress),
         )
 
     @mcp.tool(
         title="Get Issue Checklist",
         description="Get checklist items of a Yandex Tracker issue by its id",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     async def issue_get_checklist(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
     ) -> list[ChecklistItem]:
         check_issue_access(settings, issue_id)
 
         return await ctx.request_context.lifespan_context.issues.issue_get_checklist(
             issue_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
         title="Get Issue Transitions",
         description="Get possible status transitions for a Yandex Tracker issue. "
         "Returns list of available transitions that can be performed on the issue.",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     async def issue_get_transitions(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
     ) -> list[IssueTransition]:
         check_issue_access(settings, issue_id)
 
         return await ctx.request_context.lifespan_context.issues.issue_get_transitions(
             issue_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -338,10 +349,11 @@ def register_issue_read_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         "status transitions, field edits (who changed what from -> to and when), "
         "comment changes and executed triggers. Returns a page of entries plus "
         "`next_cursor` - pass it back as `cursor` until it is null.",
-        annotations=ToolAnnotations(readOnlyHint=True),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
     async def issue_get_changelog(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         per_page: CursorPerPageParam = 50,
         cursor: Annotated[
@@ -373,5 +385,5 @@ def register_issue_read_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             cursor=cursor,
             field=field,
             type=type,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )

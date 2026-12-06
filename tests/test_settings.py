@@ -42,6 +42,27 @@ def load_settings(**overrides: Any) -> Settings:
     )
 
 
+def test_request_state_key_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    key = "fixture-" * 4
+    assert load_settings().mcp_request_state_key is None
+    monkeypatch.setenv("MCP_REQUEST_STATE_KEY", key)
+    settings = load_settings()
+    assert settings.mcp_request_state_key is not None
+    assert settings.mcp_request_state_key.get_secret_value() == key
+    assert key not in repr(settings)
+    assert "mcp_request_state_key" not in settings.model_dump()
+
+
+def test_request_state_key_rejects_short_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MCP_REQUEST_STATE_KEY", "short-secret")
+    with pytest.raises(ValidationError) as exc:
+        load_settings()
+    assert exc.value.errors()[0]["loc"] == ("mcp_request_state_key",)
+    assert "short-secret" not in str(exc.value)
+
+
 @pytest.mark.parametrize(
     "name", ["TRACKER_ATTACHMENT_UPLOAD_TIMEOUT", "TRACKER_ATTACHMENT_DOWNLOAD_TIMEOUT"]
 )

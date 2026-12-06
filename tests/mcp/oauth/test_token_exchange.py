@@ -2,6 +2,7 @@ import time
 from unittest.mock import Mock
 
 import pytest
+import yarl
 from aioresponses import aioresponses
 from mcp.server.auth.provider import AccessToken, RefreshToken
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
@@ -107,10 +108,16 @@ class TestRefreshToken:
 
     async def test_exchange_success(
         self,
-        provider: YandexOAuthAuthorizationServerProvider,
         mock_store: Mock,
         client: OAuthClientInformationFull,
     ) -> None:
+        provider = YandexOAuthAuthorizationServerProvider(
+            client_id="test_client_id",
+            client_secret="test_client_secret",
+            server_url=yarl.URL("https://example.com"),
+            yandex_oauth_issuer=yarl.URL("https://auth.yandex.cloud/oauth"),
+            store=mock_store,
+        )
         mock_refresh_token = RefreshToken(
             token="test_refresh_token",
             client_id="test_client_id",
@@ -126,7 +133,7 @@ class TestRefreshToken:
 
         with aioresponses() as m:
             m.post(
-                "https://oauth.yandex.ru/token",
+                "https://auth.yandex.cloud/oauth/token",
                 payload=mock_token,
                 status=200,
             )

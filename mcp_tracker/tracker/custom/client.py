@@ -5,22 +5,38 @@ import mimetypes
 import random
 import time
 from asyncio import CancelledError
-from collections.abc import AsyncIterable, AsyncIterator, Collection, Mapping, Sequence
+from collections.abc import (
+    AsyncIterable,
+    AsyncIterator,
+    Collection,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from email.message import Message
 from typing import Any, Literal
 from urllib.parse import quote
 
 import jwt
 import yandexcloud
-from aiohttp import ClientResponse, ClientSession, ClientTimeout, FormData
+from aiohttp import (
+    ClientError,
+    ClientResponse,
+    ClientSession,
+    ClientTimeout,
+    DummyCookieJar,
+    FormData,
+)
 from aiohttp.payload import AsyncIterablePayload
+from opentelemetry import trace
 from pydantic import BaseModel, Field, RootModel
 from yandex.cloud.iam.v1.iam_token_service_pb2 import CreateIamTokenRequest
 from yandex.cloud.iam.v1.iam_token_service_pb2_grpc import IamTokenServiceStub
 from yarl import URL
 
+from mcp_tracker.tracker.custom.auth import resolve_organization
 from mcp_tracker.tracker.custom.entity_attachment_paths import (
     entity_attachment_id,
     entity_download_url,
@@ -43,9 +59,12 @@ from mcp_tracker.tracker.custom.errors import (
     IssueNotFound,
     IssueTemplateNotFound,
     IssueVersionConflict,
+    NoDoneTransition,
     QueueNotFound,
+    TrackerAPIConnectionError,
     TrackerAPIError,
     TrackerAPITimeout,
+    TrackerAuthConfigError,
     YandexTrackerError,
 )
 from mcp_tracker.tracker.custom.issue_attachment_paths import (
@@ -187,6 +206,26 @@ SprintList = RootModel[list[Sprint]]
 
 
 logger = logging.getLogger(__name__)
+_tracer = trace.get_tracer(__name__)
+
+
+@contextmanager
+def _tracker_request_span(method: str) -> Iterator[trace.Span]:
+    # Tracker exceptions can include issue keys, filenames, URLs and response bodies.
+    # Keep exception messages and request data out of the exported span.
+    with _tracer.start_as_current_span(
+        "Tracker API",
+        kind=trace.SpanKind.CLIENT,
+        attributes={"http.request.method": method},
+        record_exception=False,
+        set_status_on_exception=False,
+    ) as span:
+        try:
+            yield span
+        except Exception as exc:
+            span.set_attribute("error.type", type(exc).__name__)
+            span.set_status(trace.StatusCode.ERROR)
+            raise
 
 
 def _ref_body(value: BaseModel | str | int) -> Any:
@@ -359,6 +398,7 @@ class TrackerClient(
         self._session = ClientSession(
             base_url=self._base_url,
             timeout=ClientTimeout(total=timeout),
+            cookie_jar=DummyCookieJar(),
         )
 
     async def prepare(self):
@@ -387,28 +427,26 @@ class TrackerClient(
             auth_header = f"Bearer {iam_token}"
 
         if not auth_header:
-            raise ValueError(
+            raise TrackerAuthConfigError(
                 "No authentication method provided. "
                 "Provide either OAuth token, IAM token, or use OAuth flow."
             )
 
         headers = {"Authorization": auth_header}
 
-        # Handle org_id logic
-        org_id = auth.org_id if auth and auth.org_id else self._org_id
-        cloud_org_id = (
-            auth.cloud_org_id if auth and auth.cloud_org_id else self._cloud_org_id
+        org_id, cloud_org_id = resolve_organization(
+            (auth.org_id, auth.cloud_org_id) if auth else (None, None),
+            (self._org_id, self._cloud_org_id),
         )
-
-        if org_id and cloud_org_id:
-            raise ValueError("Only one of org_id or cloud_org_id should be provided.")
 
         if org_id:
             headers["X-Org-ID"] = org_id
         elif cloud_org_id:
             headers["X-Cloud-Org-ID"] = cloud_org_id
         else:
-            raise ValueError("Either org_id or cloud_org_id must be provided.")
+            raise TrackerAuthConfigError(
+                "Either org_id or cloud_org_id must be provided."
+            )
 
         return headers
 
@@ -480,33 +518,42 @@ class TrackerClient(
         headers = await self._build_headers(auth)
         budget = self._timeout if timeout is None else timeout
 
-        try:
-            async with self._session.request(
-                method,
-                url,
-                headers=headers,
-                params=params,
-                json=json,
-                data=data,
-                timeout=ClientTimeout(total=budget),
-                allow_redirects=allow_redirects,
-            ) as response:
-                if response.status not in allow_statuses:
-                    if not_found is not None and response.status == 404:
-                        raise not_found
-                    if conflict is not None and response.status in (409, 412):
-                        raise conflict
-                    await self._raise_for_status(
-                        response, allow_redirects=allow_redirects
-                    )
-                yield response
-        except TimeoutError as exc:
-            # A body read that times out lands here too: it runs inside the
-            # caller's `async with`, and that exception is thrown back in at the
-            # `yield` above.
-            raise TrackerAPITimeout(
-                method=method, url=url, timeout=budget, setting=timeout_setting
-            ) from exc
+        with _tracker_request_span(method) as span:
+            try:
+                async with self._session.request(
+                    method,
+                    url,
+                    headers=headers,
+                    params=params,
+                    json=json,
+                    data=data,
+                    timeout=ClientTimeout(total=budget),
+                    allow_redirects=allow_redirects,
+                ) as response:
+                    span.set_attribute("http.response.status_code", response.status)
+                    if response.status not in allow_statuses:
+                        if not_found is not None and response.status == 404:
+                            raise not_found
+                        if conflict is not None and response.status in (409, 412):
+                            raise conflict
+                        await self._raise_for_status(
+                            response, allow_redirects=allow_redirects
+                        )
+                    yield response
+            except TimeoutError as exc:
+                # A body read that times out lands here too: it runs inside the
+                # caller's `async with`, and that exception is thrown back in at the
+                # `yield` above.
+                raise TrackerAPITimeout(
+                    method=method, url=url, timeout=budget, setting=timeout_setting
+                ) from exc
+            except ClientError as exc:
+                # After the timeout: aiohttp's own timeouts subclass both, and time
+                # is the more useful thing to report. `TrackerAPIError` is not a
+                # `ClientError`, so a non-2xx is not caught here.
+                raise TrackerAPIConnectionError(
+                    method=method, url=url, cause=exc
+                ) from exc
 
     async def _read(
         self,
@@ -1761,10 +1808,7 @@ class TrackerClient(
                     break
 
         if done_transition is None:
-            raise ValueError(
-                f"No transition to a 'done' status found for issue {issue_id}. "
-                f"Available transitions: {[t.id for t in transitions]}."
-            )
+            raise NoDoneTransition(issue_id, [t.id for t in transitions])
 
         if fields is None:
             fields = {}

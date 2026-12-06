@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Features
+
+- **Attachment progress** — report transferred bytes to clients that request progress ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
+  - Set `MCP_HTTP_JSON_RESPONSE=false` for progress and cancellation over Streamable HTTP on MCP 2026-07-28.
+- **OpenTelemetry tracing** — export MCP and Tracker HTTP spans to an OTLP/HTTP collector ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
+
+### Bug Fixes
+
+- **Organization selection** — a client's organization overrides the server default even when switching between `orgId` and `cloudOrgId` ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
+- **Move confirmation** — `issue_move` can ask for confirmation over stateless HTTP on MCP 2026-07-28 ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
+  - Set `MCP_REQUEST_STATE_KEY` on all replicas to complete confirmations across workers and restarts.
+- **Streamable HTTP** — reuse the Tracker connection pool across requests and keep cookies out of shared sessions ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
+- **OAuth refresh** — refresh tokens at the configured Yandex OAuth issuer, including Yandex Cloud federation ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
+
+### Internal
+
+- **MCP SDK 2.3** — support MCP 2026-07-28 while retaining support for older clients ([#57](https://github.com/aikts/yandex-tracker-mcp/pull/57)).
+  - Discover the configuration URI via the resource template list. The plain URI still works.
+
 ## [0.11.0] - 2026-12-04
 
 ### Features

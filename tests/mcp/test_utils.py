@@ -35,18 +35,18 @@ def _create_mock_request(
 
 
 class TestGetYandexAuthWithoutToken:
-    def test_no_token_no_request(self, mocker: MockerFixture) -> None:
+    async def test_no_token_no_request(self, mocker: MockerFixture) -> None:
         mocker.patch(
             "mcp_tracker.mcp.utils.get_access_token",
             return_value=None,
         )
         ctx = _create_mock_context(request=None)
 
-        result = get_yandex_auth(ctx)
+        result = await get_yandex_auth(ctx)
 
         assert result == YandexAuth(token=None, cloud_org_id=None, org_id=None)
 
-    def test_no_token_with_empty_request(self, mocker: MockerFixture) -> None:
+    async def test_no_token_with_empty_request(self, mocker: MockerFixture) -> None:
         mocker.patch(
             "mcp_tracker.mcp.utils.get_access_token",
             return_value=None,
@@ -54,13 +54,13 @@ class TestGetYandexAuthWithoutToken:
         request = _create_mock_request({})
         ctx = _create_mock_context(request=request)
 
-        result = get_yandex_auth(ctx)
+        result = await get_yandex_auth(ctx)
 
         assert result == YandexAuth(token=None, cloud_org_id=None, org_id=None)
 
 
 class TestGetYandexAuthWithToken:
-    def test_with_token_no_request(self, mocker: MockerFixture) -> None:
+    async def test_with_token_no_request(self, mocker: MockerFixture) -> None:
         access_token = Mock()
         access_token.token = "test-oauth-token"
         mocker.patch(
@@ -69,13 +69,13 @@ class TestGetYandexAuthWithToken:
         )
         ctx = _create_mock_context(request=None)
 
-        result = get_yandex_auth(ctx)
+        result = await get_yandex_auth(ctx)
 
         assert result == YandexAuth(
             token="test-oauth-token", cloud_org_id=None, org_id=None
         )
 
-    def test_with_token_and_request(self, mocker: MockerFixture) -> None:
+    async def test_with_token_and_request(self, mocker: MockerFixture) -> None:
         access_token = Mock()
         access_token.token = "test-oauth-token"
         mocker.patch(
@@ -85,7 +85,7 @@ class TestGetYandexAuthWithToken:
         request = _create_mock_request({})
         ctx = _create_mock_context(request=request)
 
-        result = get_yandex_auth(ctx)
+        result = await get_yandex_auth(ctx)
 
         assert result == YandexAuth(
             token="test-oauth-token", cloud_org_id=None, org_id=None
@@ -101,7 +101,7 @@ class TestGetYandexAuthWithPassthroughBearer:
         ],
         ids=["bearer_token", "bearer_token_with_whitespace"],
     )
-    def test_uses_bearer_header_when_access_token_missing(
+    async def test_uses_bearer_header_when_access_token_missing(
         self,
         mocker: MockerFixture,
         auth_header: str,
@@ -114,7 +114,7 @@ class TestGetYandexAuthWithPassthroughBearer:
         request = _create_mock_request({}, {"Authorization": auth_header})
         ctx = _create_mock_context(request=request)
 
-        result = get_yandex_auth(ctx)
+        result = await get_yandex_auth(ctx)
 
         assert result == YandexAuth(
             token=expected_token, cloud_org_id=None, org_id=None
@@ -130,7 +130,7 @@ class TestGetYandexAuthWithPassthroughBearer:
         ],
         ids=["empty_bearer", "oauth_header", "basic_header", "empty_header"],
     )
-    def test_ignores_invalid_bearer_header(
+    async def test_ignores_invalid_bearer_header(
         self,
         mocker: MockerFixture,
         auth_header: str,
@@ -142,11 +142,11 @@ class TestGetYandexAuthWithPassthroughBearer:
         request = _create_mock_request({}, {"Authorization": auth_header})
         ctx = _create_mock_context(request=request)
 
-        result = get_yandex_auth(ctx)
+        result = await get_yandex_auth(ctx)
 
         assert result == YandexAuth(token=None, cloud_org_id=None, org_id=None)
 
-    def test_access_token_has_priority_over_bearer_header(
+    async def test_access_token_has_priority_over_bearer_header(
         self, mocker: MockerFixture
     ) -> None:
         access_token = Mock()
@@ -160,13 +160,15 @@ class TestGetYandexAuthWithPassthroughBearer:
         )
         ctx = _create_mock_context(request=request)
 
-        result = get_yandex_auth(ctx)
+        result = await get_yandex_auth(ctx)
 
         assert result == YandexAuth(
             token="test-oauth-token", cloud_org_id=None, org_id=None
         )
 
-    def test_bearer_header_with_org_query_params(self, mocker: MockerFixture) -> None:
+    async def test_bearer_header_with_org_query_params(
+        self, mocker: MockerFixture
+    ) -> None:
         mocker.patch(
             "mcp_tracker.mcp.utils.get_access_token",
             return_value=None,
@@ -177,7 +179,7 @@ class TestGetYandexAuthWithPassthroughBearer:
         )
         ctx = _create_mock_context(request=request)
 
-        result = get_yandex_auth(ctx)
+        result = await get_yandex_auth(ctx)
 
         assert result == YandexAuth(
             token="passthrough-token",
@@ -196,7 +198,7 @@ class TestGetYandexAuthQueryParams:
         ],
         ids=["cloud_org_id_only", "org_id_only", "both_org_ids"],
     )
-    def test_org_id_params(
+    async def test_org_id_params(
         self,
         mocker: MockerFixture,
         query_params: dict[str, str],
@@ -210,7 +212,7 @@ class TestGetYandexAuthQueryParams:
         request = _create_mock_request(query_params)
         ctx = _create_mock_context(request=request)
 
-        result = get_yandex_auth(ctx)
+        result = await get_yandex_auth(ctx)
 
         assert result.cloud_org_id == expected_cloud_org_id
         assert result.org_id == expected_org_id
@@ -228,7 +230,7 @@ class TestGetYandexAuthQueryParams:
         ],
         ids=["cloud_org_id_whitespace", "org_id_whitespace", "both_whitespace"],
     )
-    def test_whitespace_is_stripped(
+    async def test_whitespace_is_stripped(
         self,
         mocker: MockerFixture,
         query_params: dict[str, str],
@@ -242,7 +244,7 @@ class TestGetYandexAuthQueryParams:
         request = _create_mock_request(query_params)
         ctx = _create_mock_context(request=request)
 
-        result = get_yandex_auth(ctx)
+        result = await get_yandex_auth(ctx)
 
         assert result.cloud_org_id == expected_cloud_org_id
         assert result.org_id == expected_org_id
@@ -264,7 +266,7 @@ class TestGetYandexAuthQueryParams:
             "both_empty",
         ],
     )
-    def test_empty_values_become_none(
+    async def test_empty_values_become_none(
         self,
         mocker: MockerFixture,
         query_params: dict[str, str],
@@ -278,7 +280,7 @@ class TestGetYandexAuthQueryParams:
         request = _create_mock_request(query_params)
         ctx = _create_mock_context(request=request)
 
-        result = get_yandex_auth(ctx)
+        result = await get_yandex_auth(ctx)
 
         assert result.cloud_org_id == expected_cloud_org_id
         assert result.org_id == expected_org_id

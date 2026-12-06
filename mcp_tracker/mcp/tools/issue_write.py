@@ -1,12 +1,20 @@
 """Issue write MCP tools (conditionally registered based on read-only mode)."""
 
 import datetime
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Annotated, Any
 
-from mcp.server import FastMCP
-from mcp.server.fastmcp import Context
-from mcp.types import ClientCapabilities, ElicitationCapability, ToolAnnotations
+from mcp.server.mcpserver import (
+    AcceptedElicitation,
+    Context,
+    Elicit,
+    ElicitationResult,
+    MCPServer,
+    Resolve,
+)
+from mcp.types import ToolAnnotations
+from mcp.types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, Field, create_model
 
 from mcp_tracker.mcp.context import AppContext
@@ -46,7 +54,8 @@ from mcp_tracker.mcp.tools._attachment_file import (
     open_attachment,
     save_attachment,
 )
-from mcp_tracker.mcp.utils import get_yandex_auth
+from mcp_tracker.mcp.tools._attachment_progress import AttachmentProgress
+from mcp_tracker.mcp.utils import YandexAuthDependency
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.custom.issue_attachment_paths import (
     validate_attachment_issue_key,
@@ -67,49 +76,31 @@ from mcp_tracker.tracker.proto.types.issues import (
 )
 
 
-def _build_move_options_schema(
-    *,
-    notify: bool,
-    notify_author: bool,
-    move_all_fields: bool,
-    initial_status: bool,
-) -> type[BaseModel]:
-    """Build an elicitation schema for issue_move's boolean options.
+class IssueMoveOptions(BaseModel):
+    """The boolean options of `issue_move`, as confirmed by the user."""
 
-    Defaults are seeded with the values the caller passed so the elicitation
-    form is pre-filled with them and the user only adjusts what they need to.
-    """
-    return create_model(
-        "IssueMoveOptions",
-        notify=(
-            bool,
-            Field(
-                default=notify,
-                description="Notify users referenced in the issue's fields of the move.",
-            ),
-        ),
-        notify_author=(
-            bool,
-            Field(
-                default=notify_author,
-                description="Notify the issue author of the move.",
-            ),
-        ),
-        move_all_fields=(
-            bool,
-            Field(
-                default=move_all_fields,
-                description="Carry over versions, components and projects when matching "
-                "ones exist in the target queue (otherwise they are cleared).",
-            ),
-        ),
-        initial_status=(
-            bool,
-            Field(
-                default=initial_status,
-                description="Reset the issue status to the initial value (use when the "
-                "target queue has a different workflow).",
-            ),
+    notify: bool = Field(
+        description="Notify users referenced in the issue's fields of the move.",
+    )
+    notify_author: bool = Field(
+        description="Notify the issue author of the move.",
+    )
+    move_all_fields: bool = Field(
+        description="Carry over versions, components and projects when matching "
+        "ones exist in the target queue (otherwise they are cleared).",
+    )
+    initial_status: bool = Field(
+        description="Reset the issue status to the initial value (use when the "
+        "target queue has a different workflow).",
+    )
+
+
+def _prefilled(name: str, value: bool) -> tuple[type[bool], Any]:
+    """A field definition for `create_model` seeded with the value the caller passed."""
+    return (
+        bool,
+        Field(
+            default=value, description=IssueMoveOptions.model_fields[name].description
         ),
     )
 
@@ -119,7 +110,78 @@ def _check_attachment_write_access(settings: Settings, issue_id: str) -> None:
     check_issue_access(settings, issue_id, write=True)
 
 
-def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
+def _move_options_resolver(
+    settings: Settings,
+) -> Callable[..., Awaitable[IssueMoveOptions | Elicit[IssueMoveOptions]]]:
+    """Build the resolver of `issue_move`'s `options` for the given settings.
+
+    A resolver runs before the tool body, so the access checks are repeated here:
+    an issue or queue the settings restrict is refused before the user is asked to
+    confirm a move the body would reject anyway.
+    """
+
+    async def confirm_move_options(
+        ctx: Context,
+        issue_id: str,
+        queue: str,
+        notify: bool,
+        notify_author: bool,
+        move_all_fields: bool,
+        initial_status: bool,
+    ) -> IssueMoveOptions | Elicit[IssueMoveOptions]:
+        """Confirm the boolean options of `issue_move` with the user.
+
+        When the client can be asked, the user is asked to confirm the options
+        before the (irreversible) move. The form is seeded with the values passed
+        by the caller so the user only adjusts what they need to. A client that
+        cannot be asked gets those values without a round-trip - the SDK would
+        otherwise answer the whole call with a JSON-RPC error, which is not a
+        tool result the model can read:
+
+        - no form elicitation: the SDK's own gate counts a bare `elicitation: {}`
+          as form support and a url-only one as none, so the same rule is applied
+          here - a url-only client returning `Elicit` would be refused with
+          `MISSING_REQUIRED_CLIENT_CAPABILITY`;
+        - a legacy (< 2026-07-28) connection without a back-channel: below
+          2026-07-28 the question is a standalone server->client request, which
+          the stateless / JSON-response streamable-http transport this server
+          runs cannot deliver (`NoBackChannelError`). Modern connections carry
+          the question in the tool result instead and are not affected.
+        """
+        check_issue_access(settings, issue_id, write=True)
+        check_queue_access(settings, queue, write=True)
+
+        capabilities = ctx.client_capabilities
+        elicitation = capabilities.elicitation if capabilities is not None else None
+        supports_form = elicitation is not None and (
+            elicitation.form is not None or elicitation.url is None
+        )
+        legacy = ctx.protocol_version not in MODERN_PROTOCOL_VERSIONS
+        if not supports_form or (legacy and not ctx.session.can_send_request):
+            return IssueMoveOptions(
+                notify=notify,
+                notify_author=notify_author,
+                move_all_fields=move_all_fields,
+                initial_status=initial_status,
+            )
+
+        schema = create_model(
+            "IssueMoveOptions",
+            __base__=IssueMoveOptions,
+            notify=_prefilled("notify", notify),
+            notify_author=_prefilled("notify_author", notify_author),
+            move_all_fields=_prefilled("move_all_fields", move_all_fields),
+            initial_status=_prefilled("initial_status", initial_status),
+        )
+        return Elicit(
+            f"Confirm the options for moving issue {issue_id} to queue {queue}.",
+            schema,
+        )
+
+    return confirm_move_options
+
+
+def register_issue_write_tools(settings: Settings, mcp: MCPServer[AppContext]) -> None:
     """Register issue write tools (not registered in read-only mode)."""
 
     @mcp.tool(
@@ -127,10 +189,11 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         description="Execute a status transition for a Yandex Tracker issue. Call "
         "`issue_get_transitions` first and pass one of the ids it returned - the API "
         "rejects anything else. Returns the transitions available in the new status.",
-        annotations=ToolAnnotations(readOnlyHint=False),
+        annotations=ToolAnnotations(read_only_hint=False),
     )
     async def issue_execute_transition(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         transition_id: Annotated[
             str,
@@ -159,7 +222,7 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
                 transition_id,
                 comment=comment,
                 fields=fields,
-                auth=get_yandex_auth(ctx),
+                auth=auth,
             )
         )
 
@@ -170,10 +233,11 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         "the issue's type allows - read the type with `issue_get`, then call "
         "`queue_get_metadata` with expand=['issueTypesConfig'] for the resolutions of "
         "that type. Returns the transitions available in the new (closed) status.",
-        annotations=ToolAnnotations(readOnlyHint=False),
+        annotations=ToolAnnotations(read_only_hint=False),
     )
     async def issue_close(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         resolution_id: Annotated[
             str,
@@ -202,7 +266,7 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             resolution_id,
             comment=comment,
             fields=fields,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -212,10 +276,11 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         "`issue_templates_get_all` and copy its `fieldTemplates` values into these "
         "arguments field by field. The returned `version` goes stale at once, as queue "
         "triggers bump it - re-read it with `issue_get`.",
-        annotations=ToolAnnotations(readOnlyHint=False),
+        annotations=ToolAnnotations(read_only_hint=False),
     )
     async def issue_create(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         queue: Annotated[
             str,
             Field(description="Queue key where to create the issue (e.g., 'MYQUEUE')"),
@@ -266,7 +331,6 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         ] = None,
     ) -> Issue:
         app = ctx.request_context.lifespan_context
-        auth = get_yandex_auth(ctx)
         if queue_checks_needed(settings, write=True):
             # Remove the override once consumed so the checked key is also the wire value.
             fields = fields.copy() if fields is not None else None
@@ -299,10 +363,11 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         "the queue's fields. `version` is optional optimistic locking - pass one read "
         "moments earlier with `issue_get`, never the one `issue_create` returned, "
         "since triggers bump it right after creation.",
-        annotations=ToolAnnotations(readOnlyHint=False),
+        annotations=ToolAnnotations(read_only_hint=False),
     )
     async def issue_update(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         summary: Annotated[
             str | None,
@@ -385,17 +450,18 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             tags=tags,
             deadline=deadline,
             version=version,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
             fields=fields,
         )
 
     @mcp.tool(
         title="Add Worklog",
         description="Add a worklog entry (log spent time) to a Yandex Tracker issue",
-        annotations=ToolAnnotations(readOnlyHint=False),
+        annotations=ToolAnnotations(read_only_hint=False),
     )
     async def issue_add_worklog(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         duration: Annotated[
             str,
@@ -422,16 +488,17 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             duration=duration,
             comment=comment,
             start=start,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
         title="Update Worklog",
         description="Update a worklog entry (spent time record) in a Yandex Tracker issue",
-        annotations=ToolAnnotations(readOnlyHint=False),
+        annotations=ToolAnnotations(read_only_hint=False),
     )
     async def issue_update_worklog(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         worklog_id: Annotated[
             int,
@@ -463,16 +530,17 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             duration=duration,
             comment=comment,
             start=start,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
         title="Delete Worklog",
         description="Delete a worklog entry (spent time record) from a Yandex Tracker issue",
-        annotations=ToolAnnotations(readOnlyHint=False),
+        annotations=ToolAnnotations(read_only_hint=False),
     )
     async def issue_delete_worklog(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         worklog_id: Annotated[
             int,
@@ -484,7 +552,7 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         return await ctx.request_context.lifespan_context.issues.issue_delete_worklog(
             issue_id,
             worklog_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -494,10 +562,11 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         "first and copy the template's `template` text into `text` and its summonees "
         "into the parameters below. To mention or call people so they get notified, "
         "use `summonees` - '@login' in the text notifies nobody.",
-        annotations=ToolAnnotations(readOnlyHint=False),
+        annotations=ToolAnnotations(read_only_hint=False),
     )
     async def issue_add_comment(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         text: Annotated[
             str,
@@ -542,17 +611,18 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             maillist_summonees=maillist_summonees,
             markup_type=markup_type,
             is_add_to_followers=is_add_to_followers,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
         title="Update Issue Comment",
         description="Update an existing comment in a Yandex Tracker issue. To mention "
         "or call people, use `summonees`, not '@login' in the text.",
-        annotations=ToolAnnotations(readOnlyHint=False),
+        annotations=ToolAnnotations(read_only_hint=False),
     )
     async def issue_update_comment(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         comment_id: Annotated[
             int,
@@ -595,7 +665,7 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             summonees=summonees,
             maillist_summonees=maillist_summonees,
             markup_type=markup_type,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -603,14 +673,19 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         description="Move a Yandex Tracker issue to a different queue. "
         "The issue will receive a new key in the target queue (e.g., TASKS-1 → NEWQUEUE-42). "
         "Returns the updated issue with its new key and queue.",
-        annotations=ToolAnnotations(readOnlyHint=False),
+        annotations=ToolAnnotations(read_only_hint=False),
     )
     async def issue_move(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         queue: Annotated[
             str,
             Field(description="Target queue key (e.g., 'MYQUEUE')"),
+        ],
+        options: Annotated[
+            ElicitationResult[IssueMoveOptions],
+            Resolve(_move_options_resolver(settings)),
         ],
         notify: Annotated[
             bool,
@@ -642,67 +717,49 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         check_issue_access(settings, issue_id, write=True)
         check_queue_access(settings, queue, write=True)
 
-        # When the client supports elicitation, confirm the boolean options with
-        # the user before performing the (irreversible) move. The form is seeded
-        # with the values passed by the caller so the user only adjusts what they
-        # need to. Clients without elicitation support fall back to those values.
-        if ctx.session.check_client_capability(
-            ClientCapabilities(elicitation=ElicitationCapability())
-        ):
-            options_schema = _build_move_options_schema(
-                notify=notify,
-                notify_author=notify_author,
-                move_all_fields=move_all_fields,
-                initial_status=initial_status,
+        # `options` is resolved before the body runs: either the values the user
+        # confirmed through elicitation, or the ones passed by the caller when the
+        # client cannot be asked (see `_move_options_resolver`).
+        if not isinstance(options, AcceptedElicitation):
+            raise TrackerError(
+                f"Move of issue `{issue_id}` to queue `{queue}` was cancelled by the user."
             )
-            elicitation = await ctx.elicit(
-                message=f"Confirm the options for moving issue {issue_id} to queue {queue}.",
-                schema=options_schema,
-            )
-            if elicitation.action != "accept":
-                raise TrackerError(
-                    f"Move of issue `{issue_id}` to queue `{queue}` was cancelled by the user."
-                )
-
-            options = elicitation.data.model_dump()
-            notify = options["notify"]
-            notify_author = options["notify_author"]
-            move_all_fields = options["move_all_fields"]
-            initial_status = options["initial_status"]
 
         return await ctx.request_context.lifespan_context.issues.issue_move(
             issue_id,
             queue,
-            notify=notify,
-            notify_author=notify_author,
-            move_all_fields=move_all_fields,
-            initial_status=initial_status,
-            auth=get_yandex_auth(ctx),
+            notify=options.data.notify,
+            notify_author=options.data.notify_author,
+            move_all_fields=options.data.move_all_fields,
+            initial_status=options.data.initial_status,
+            auth=auth,
         )
 
     @mcp.tool(
         title="Delete Issue Attachment",
         description="Delete one attachment (вложение) from a Yandex Tracker issue or one of its comments. "
         "Deleting a comment attachment preserves the comment.",
-        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True),
+        annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True),
     )
     async def issue_delete_attachment(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         attachment_id: AttachmentID,
     ) -> None:
         _check_attachment_write_access(settings, issue_id)
         await ctx.request_context.lifespan_context.issues.issue_delete_attachment(
-            issue_id, attachment_id, auth=get_yandex_auth(ctx)
+            issue_id, attachment_id, auth=auth
         )
 
     @mcp.tool(
         title="Delete Issue Comment",
         description="Delete a comment from a Yandex Tracker issue",
-        annotations=ToolAnnotations(readOnlyHint=False),
+        annotations=ToolAnnotations(read_only_hint=False),
     )
     async def issue_delete_comment(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         comment_id: Annotated[
             int,
@@ -714,7 +771,7 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         return await ctx.request_context.lifespan_context.issues.issue_delete_comment(
             issue_id,
             comment_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -723,10 +780,11 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         "`relationship` reads from the current issue: 'depends on' means issue_id "
         "depends on the linked issue, 'is dependent by' is the reverse, 'relates' is a "
         "plain connection.",
-        annotations=ToolAnnotations(readOnlyHint=False),
+        annotations=ToolAnnotations(read_only_hint=False),
     )
     async def issue_add_link(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         relationship: Annotated[
             IssueLinkRelationship,
@@ -747,17 +805,18 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             issue_id,
             relationship=relationship,
             issue=issue,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
         title="Delete Issue Link",
         description="Delete a link between a Yandex Tracker issue and another issue. "
         "Use issue_get_links to retrieve the link IDs for an issue.",
-        annotations=ToolAnnotations(readOnlyHint=False),
+        annotations=ToolAnnotations(read_only_hint=False),
     )
     async def issue_delete_link(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         link_id: Annotated[
             int,
@@ -769,7 +828,7 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         return await ctx.request_context.lifespan_context.issues.issue_delete_link(
             issue_id,
             link_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -778,10 +837,11 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         "The checklist is created if the issue does not have one yet, and items are "
         "appended in the order given. Returns the issue's checklist after the items "
         "were added.",
-        annotations=ToolAnnotations(readOnlyHint=False),
+        annotations=ToolAnnotations(read_only_hint=False),
     )
     async def issue_add_checklist_items(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         items: IssueChecklistItemsParam,
     ) -> list[ChecklistItem]:
@@ -791,7 +851,7 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             await ctx.request_context.lifespan_context.issues.issue_add_checklist_items(
                 issue_id,
                 items=items,
-                auth=get_yandex_auth(ctx),
+                auth=auth,
             )
         )
 
@@ -802,10 +862,11 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         "change, and null leaves a field as it is: use `clear_assignee` / "
         "`clear_deadline` to remove a value. Item ids come from `issue_get_checklist`. "
         "Returns the whole checklist.",
-        annotations=ToolAnnotations(readOnlyHint=False),
+        annotations=ToolAnnotations(read_only_hint=False),
     )
     async def issue_update_checklist_item(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         checklist_item_id: IssueChecklistItemIDParam,
         text: IssueChecklistItemTextParam = None,
@@ -826,7 +887,7 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             deadline=deadline,
             clear_assignee=clear_assignee,
             clear_deadline=clear_deadline,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
     @mcp.tool(
@@ -834,10 +895,11 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         description="Delete a single item from the checklist of a Yandex Tracker issue. "
         "Use issue_get_checklist to get the item IDs. Returns the issue's checklist "
         "after the deletion.",
-        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True),
+        annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True),
     )
     async def issue_delete_checklist_item(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         checklist_item_id: IssueChecklistItemIDParam,
     ) -> list[ChecklistItem]:
@@ -846,7 +908,7 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
         return await ctx.request_context.lifespan_context.issues.issue_delete_checklist_item(
             issue_id,
             checklist_item_id,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         )
 
 
@@ -862,7 +924,7 @@ class DownloadedIssueAttachment(BaseModel):
 
 
 def register_issue_file_upload_tools(
-    settings: Settings, mcp: FastMCP[Any], attachments_dir: Path
+    settings: Settings, mcp: MCPServer[AppContext], attachments_dir: Path
 ) -> None:
     """Register local file upload on a writable, opted-in stdio server."""
 
@@ -872,16 +934,22 @@ def register_issue_file_upload_tools(
         "(загрузить файл, прикрепить вложение) and return its attachment ID. "
         "Pass the filename directly (requires TRACKER_ATTACHMENT_UPLOAD_ENABLED). To show an image in a description, "
         "embed `![name](/ajax/v2/attachments/<id>?inline=true)`.",
-        annotations=ToolAnnotations(readOnlyHint=False),
+        annotations=ToolAnnotations(read_only_hint=False),
     )
     async def issue_add_attachment_local(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         file_path: LocalAttachmentPath,
         filename: LocalAttachmentFilename = None,
     ) -> IssueAttachment:
         _check_attachment_write_access(settings, issue_id)
-        async with open_attachment(attachments_dir, file_path, filename) as (
+        async with open_attachment(
+            attachments_dir,
+            file_path,
+            filename,
+            progress=AttachmentProgress(ctx.report_progress),
+        ) as (
             name,
             content,
         ):
@@ -890,13 +958,13 @@ def register_issue_file_upload_tools(
                     issue_id,
                     content=content,
                     filename=name,
-                    auth=get_yandex_auth(ctx),
+                    auth=auth,
                 )
             )
 
 
 def register_issue_file_download_tools(
-    settings: Settings, mcp: FastMCP[Any], attachments_dir: Path
+    settings: Settings, mcp: MCPServer[AppContext], attachments_dir: Path
 ) -> None:
     @mcp.tool(
         title="Save Issue Attachment Locally",
@@ -904,10 +972,11 @@ def register_issue_file_download_tools(
         "local attachment directory and return its relative path. Requires "
         "TRACKER_ATTACHMENT_DOWNLOAD_ENABLED and refuses files over "
         "TRACKER_ATTACHMENT_DOWNLOAD_MAX_BYTES.",
-        annotations=ToolAnnotations(readOnlyHint=False),
+        annotations=ToolAnnotations(read_only_hint=False),
     )
     async def issue_download_attachment_local(
-        ctx: Context[Any, AppContext],
+        ctx: Context[AppContext],
+        auth: YandexAuthDependency,
         issue_id: IssueID,
         attachment_id: AttachmentID,
     ) -> DownloadedIssueAttachment:
@@ -921,12 +990,13 @@ def register_issue_file_download_tools(
             attachment_id,
             max_bytes=settings.tracker_attachment_download_max_bytes,
             timeout=settings.tracker_attachment_download_timeout,
-            auth=get_yandex_auth(ctx),
+            auth=auth,
         ) as download:
             file_path, size = await save_attachment(
                 attachments_dir,
                 download.metadata.name,
                 download.chunks,
+                progress=AttachmentProgress(ctx.report_progress),
             )
 
         return DownloadedIssueAttachment(
