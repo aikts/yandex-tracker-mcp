@@ -10,10 +10,8 @@ from mcp.client.session import ClientSession
 from mcp.server import FastMCP
 from mcp.shared.context import RequestContext
 from mcp.types import CallToolResult, ElicitRequestParams, ElicitResult, TextContent
-from starlette.testclient import TestClient
 
 from mcp_tracker.mcp.context import AppContext
-from mcp_tracker.mcp.server import create_mcp_server
 from mcp_tracker.mcp.tools import _attachment_file
 from mcp_tracker.tracker.proto.common import YandexAuth
 from mcp_tracker.tracker.proto.types.inputs import (
@@ -32,9 +30,9 @@ from mcp_tracker.tracker.proto.types.issues import (
 from mcp_tracker.tracker.proto.types.queues import Queue
 from mcp_tracker.tracker.proto.types.users import User
 from tests.mcp.conftest import (
+    call_tool_over_http,
     create_test_settings,
     get_tool_result_content,
-    make_test_lifespan,
     safe_client_session,
 )
 
@@ -441,29 +439,13 @@ class TestIssueAuthorFromHeader:
         headers: dict[str, str],
         fields: dict[str, Any] | None = None,
     ) -> CallToolResult:
-        server = create_mcp_server(
-            settings=create_test_settings(user_header=configured_header),
-            lifespan=make_test_lifespan(app_context),
+        return call_tool_over_http(
+            app_context,
+            create_test_settings(user_header=configured_header),
+            "issue_create",
+            {"queue": "TEST", "summary": "Report", "fields": fields},
+            headers,
         )
-        with TestClient(server.streamable_http_app()) as http:
-            response = http.post(
-                "/mcp",
-                headers={"Accept": "application/json", **headers},
-                json={
-                    "jsonrpc": "2.0",
-                    "id": 1,
-                    "method": "tools/call",
-                    "params": {
-                        "name": "issue_create",
-                        "arguments": {
-                            "queue": "TEST",
-                            "summary": "Report",
-                            "fields": fields,
-                        },
-                    },
-                },
-            )
-        return CallToolResult.model_validate(response.json()["result"])
 
     def test_user_from_header_becomes_the_author_next_to_other_fields(
         self,

@@ -10,6 +10,7 @@ from mcp.client.session import ClientSession, ElicitationFnT
 from mcp.server import FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import CallToolResult
+from starlette.testclient import TestClient
 
 from mcp_tracker.mcp.context import AppContext
 from mcp_tracker.mcp.server import Lifespan, create_mcp_server
@@ -88,6 +89,7 @@ def create_test_settings(
     attachment_download_enabled: bool = True,
     attachments_dir: Path | None = None,
     user_header: str | None = None,
+    comment_signature_enabled: bool = False,
 ) -> Settings:
     """Create Settings for testing with minimal required configuration.
 
@@ -107,6 +109,7 @@ def create_test_settings(
         tracker_read_only_queues=Settings.decode_queue_keys(read_only_queues),
         tracker_entities_enabled=entities_enabled,
         tracker_user_header=user_header,
+        tracker_comment_signature_enabled=comment_signature_enabled,
         tracker_attachment_upload_enabled=attachment_upload_enabled,
         tracker_attachment_download_enabled=attachment_download_enabled,
         tracker_attachments_dir=attachments_dir or Path.cwd().resolve(),
@@ -231,6 +234,31 @@ def make_test_lifespan(app_context: AppContext) -> Lifespan:
         yield app_context
 
     return test_lifespan
+
+
+def call_tool_over_http(
+    app_context: AppContext,
+    settings: Settings,
+    name: str,
+    arguments: dict[str, Any],
+    headers: dict[str, str],
+) -> CallToolResult:
+    """Call a tool over HTTP, the only transport that carries request headers."""
+    server = create_mcp_server(
+        settings=settings, lifespan=make_test_lifespan(app_context)
+    )
+    with TestClient(server.streamable_http_app()) as http:
+        response = http.post(
+            "/mcp",
+            headers={"Accept": "application/json", **headers},
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": arguments},
+            },
+        )
+    return CallToolResult.model_validate(response.json()["result"])
 
 
 @pytest.fixture

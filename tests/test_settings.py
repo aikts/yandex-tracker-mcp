@@ -192,3 +192,8 @@ def test_download_only_uses_the_configured_directory(tmp_path: Path) -> None:
         tracker_attachment_download_enabled=True, tracker_attachments_dir=tmp_path
     )
     assert settings.tracker_attachments_dir == tmp_path.resolve()
+
+
+def test_comment_signature_needs_the_header_that_names_the_user() -> None:
+    with pytest.raises(ValidationError, match="requires TRACKER_USER_HEADER"):
+        load_settings(tracker_comment_signature_enabled=True)
