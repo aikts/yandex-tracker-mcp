@@ -10,6 +10,7 @@ from mcp.client.session import ClientSession, ElicitationFnT
 from mcp.server import FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import CallToolResult
+from starlette.testclient import TestClient
 
 from mcp_tracker.mcp.context import AppContext
 from mcp_tracker.mcp.server import Lifespan, create_mcp_server
@@ -231,6 +232,31 @@ def make_test_lifespan(app_context: AppContext) -> Lifespan:
         yield app_context
 
     return test_lifespan
+
+
+def call_tool_over_http(
+    app_context: AppContext,
+    settings: Settings,
+    name: str,
+    arguments: dict[str, Any],
+    headers: dict[str, str],
+) -> CallToolResult:
+    """Call a tool over HTTP, the only transport that carries request headers."""
+    server = create_mcp_server(
+        settings=settings, lifespan=make_test_lifespan(app_context)
+    )
+    with TestClient(server.streamable_http_app()) as http:
+        response = http.post(
+            "/mcp",
+            headers={"Accept": "application/json", **headers},
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": arguments},
+            },
+        )
+    return CallToolResult.model_validate(response.json()["result"])
 
 
 @pytest.fixture

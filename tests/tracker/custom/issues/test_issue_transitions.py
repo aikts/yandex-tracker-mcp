@@ -1,10 +1,11 @@
 from typing import Any
 
 import pytest
+from aiohttp import ClientConnectionError
 from aioresponses import aioresponses
 
 from mcp_tracker.tracker.custom.client import TrackerClient
-from mcp_tracker.tracker.custom.errors import IssueNotFound
+from mcp_tracker.tracker.custom.errors import IssueNotFound, TransitionUsersNotReplaced
 from mcp_tracker.tracker.proto.common import YandexAuth
 from mcp_tracker.tracker.proto.types.issues import IssueTransition
 from tests.aioresponses_utils import RequestCapture
@@ -272,6 +273,244 @@ class TestIssueExecuteTransition:
                 await tracker_client.issue_execute_transition("NOTFOUND-123", "start")
 
             assert exc_info.value.issue_id == "NOTFOUND-123"
+
+
+OWNER = 1000
+CALLER = 42
+COLLEAGUE = 7
+
+
+def change(field: str, before: Any, after: Any) -> dict[str, Any]:
+    def reference(value: Any) -> Any:
+        if isinstance(value, list):
+            return [reference(item) for item in value]
+        return {"id": str(value), "display": f"User {value}"} if value else None
+
+    return {
+        "field": {"id": field, "display": field},
+        "from": reference(before),
+        "to": reference(after),
+    }
+
+
+def entry(
+    *fields: dict[str, Any], by: int = OWNER, type: str = "IssueWorkflow"
+) -> dict[str, Any]:
+    return {
+        "id": "6b2c",
+        "type": type,
+        "updatedBy": {"id": str(by), "display": f"User {by}"},
+        "fields": [*fields, {"field": {"id": "statusType", "display": "Type"}}],
+    }
+
+
+class TestTransitionOnBehalfOf:
+    ISSUE_URL = "https://api.tracker.yandex.net/v3/issues/TEST-123"
+
+    def mock_transition(self, m: aioresponses, *changelog: dict[str, Any]) -> None:
+        m.post(f"{self.ISSUE_URL}/transitions/close/_execute", payload=[])
+        m.get(f"{self.ISSUE_URL}/changelog?sort=desc", payload=list(changelog))
+        m.get(
+            "https://api.tracker.yandex.net/v3/myself",
+            payload={"uid": OWNER, "login": "robot"},
+        )
+
+    async def test_caller_replaces_the_token_owner_in_every_field_the_transition_filled(
+        self, tracker_client: TrackerClient, sample_issue_data: dict[str, Any]
+    ) -> None:
+        update = RequestCapture(payload=sample_issue_data)
+
+        with aioresponses() as m:
+            self.mock_transition(
+                m,
+                entry(
+                    change("status", 1, 2),
+                    change("assignee", None, OWNER),
+                    change("qaEngineer", COLLEAGUE, OWNER),
+                    change("6b2c3528--testers", [COLLEAGUE], [COLLEAGUE, OWNER]),
+                ),
+            )
+            m.patch(self.ISSUE_URL, callback=update.callback)
+
+            await tracker_client.issue_execute_transition(
+                "TEST-123", "close", on_behalf_of=CALLER
+            )
+
+        update.assert_called_once()
+        update.last_request.assert_json_body(
+            {
+                "assignee": CALLER,
+                "qaEngineer": CALLER,
+                "6b2c3528--testers": {"add": [CALLER], "remove": [OWNER]},
+            }
+        )
+
+    @pytest.mark.parametrize(
+        ("changelog", "fields"),
+        [
+            ([entry(change("status", 1, 2))], None),
+            ([entry(change("assignee", None, COLLEAGUE))], None),
+            ([entry(change("testers", [OWNER], [OWNER, COLLEAGUE]))], None),
+            ([entry(change("assignee", None, OWNER))], {"assignee": OWNER}),
+            (
+                [
+                    entry(change("assignee", OWNER, COLLEAGUE), type="IssueUpdated"),
+                    entry(change("assignee", None, OWNER)),
+                ],
+                None,
+            ),
+            (
+                [
+                    entry(change("status", 1, 2)),
+                    entry(change("assignee", None, OWNER)),
+                ],
+                None,
+            ),
+            ([entry(change("assignee", None, OWNER), type="IssueUpdated")], None),
+        ],
+        ids=[
+            "no-user-field",
+            "colleague-assigned",
+            "owner-was-in-the-list",
+            "passed-by-the-caller",
+            "reassigned-by-a-trigger",
+            "older-transition",
+            "not-a-transition",
+        ],
+    )
+    async def test_fields_the_transition_did_not_give_to_the_token_owner_stay(
+        self,
+        tracker_client: TrackerClient,
+        sample_issue_data: dict[str, Any],
+        changelog: list[dict[str, Any]],
+        fields: dict[str, Any] | None,
+    ) -> None:
+        update = RequestCapture(payload=sample_issue_data)
+
+        with aioresponses() as m:
+            self.mock_transition(m, *changelog)
+            m.patch(self.ISSUE_URL, callback=update.callback)
+
+            await tracker_client.issue_execute_transition(
+                "TEST-123", "close", fields=fields, on_behalf_of=CALLER
+            )
+
+        update.assert_request_count(0)
+
+    @pytest.mark.parametrize(
+        ("changelog", "body"),
+        [
+            (
+                [
+                    entry(
+                        change("testers", [OWNER], [OWNER, COLLEAGUE]),
+                        type="IssueUpdated",
+                    ),
+                    entry(change("testers", [], [OWNER])),
+                ],
+                {"testers": {"add": [CALLER], "remove": [OWNER]}},
+            ),
+            (
+                [
+                    entry(change("status", 2, 3), by=COLLEAGUE),
+                    entry(change("assignee", None, OWNER)),
+                ],
+                {"assignee": CALLER},
+            ),
+        ],
+        ids=["trigger-extended-the-list", "colleague-moved-it-again"],
+    )
+    async def test_caller_replaces_the_token_owner_despite_later_changes(
+        self,
+        tracker_client: TrackerClient,
+        sample_issue_data: dict[str, Any],
+        changelog: list[dict[str, Any]],
+        body: dict[str, Any],
+    ) -> None:
+        update = RequestCapture(payload=sample_issue_data)
+
+        with aioresponses() as m:
+            self.mock_transition(m, *changelog)
+            m.patch(self.ISSUE_URL, callback=update.callback)
+
+            await tracker_client.issue_execute_transition(
+                "TEST-123", "close", on_behalf_of=CALLER
+            )
+
+        update.assert_called_once()
+        update.last_request.assert_json_body(body)
+
+    async def test_token_owner_acting_for_themselves_stays_in_a_list(
+        self, tracker_client: TrackerClient, sample_issue_data: dict[str, Any]
+    ) -> None:
+        update = RequestCapture(payload=sample_issue_data)
+
+        with aioresponses() as m:
+            self.mock_transition(m, entry(change("testers", [], [OWNER])))
+            m.patch(self.ISSUE_URL, callback=update.callback)
+
+            await tracker_client.issue_execute_transition(
+                "TEST-123", "close", on_behalf_of=OWNER
+            )
+
+        update.assert_request_count(0)
+
+    @pytest.mark.parametrize(
+        ("failure", "reason"),
+        [
+            (
+                {
+                    "status": 422,
+                    "payload": {"errorMessages": ["User has no access to the queue"]},
+                },
+                "User has no access to the queue",
+            ),
+            ({"exception": ClientConnectionError("reset by peer")}, "reset by peer"),
+        ],
+        ids=["refused", "connection-lost"],
+    )
+    async def test_failed_replacement_is_reported_as_a_finished_transition(
+        self,
+        tracker_client: TrackerClient,
+        failure: dict[str, Any],
+        reason: str,
+    ) -> None:
+        with aioresponses() as m:
+            self.mock_transition(m, entry(change("assignee", None, OWNER)))
+            m.patch(self.ISSUE_URL, **failure)
+
+            with pytest.raises(TransitionUsersNotReplaced) as exc_info:
+                await tracker_client.issue_execute_transition(
+                    "TEST-123", "close", on_behalf_of=CALLER
+                )
+
+        assert "Do not repeat the transition" in str(exc_info.value)
+        assert reason in str(exc_info.value)
+
+    async def test_closing_replaces_the_token_owner_too(
+        self,
+        tracker_client: TrackerClient,
+        sample_issue_data: dict[str, Any],
+        sample_done_transition_data: dict[str, Any],
+        sample_statuses_data: list[dict[str, Any]],
+    ) -> None:
+        update = RequestCapture(payload=sample_issue_data)
+
+        with aioresponses() as m:
+            m.get(
+                "https://api.tracker.yandex.net/v2/issues/TEST-123/transitions",
+                payload=[sample_done_transition_data],
+            )
+            m.get(
+                "https://api.tracker.yandex.net/v3/statuses",
+                payload=sample_statuses_data,
+            )
+            self.mock_transition(m, entry(change("assignee", None, OWNER)))
+            m.patch(self.ISSUE_URL, callback=update.callback)
+
+            await tracker_client.issue_close("TEST-123", "fixed", on_behalf_of=CALLER)
+
+        update.assert_called_once()
 
 
 class TestIssueClose:
