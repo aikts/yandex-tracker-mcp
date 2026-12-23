@@ -11,6 +11,7 @@ from mcp.server import FastMCP
 from mcp.shared.context import RequestContext
 from mcp.types import CallToolResult, ElicitRequestParams, ElicitResult, TextContent
 
+from mcp_tracker.mcp.context import AppContext
 from mcp_tracker.mcp.tools import _attachment_file
 from mcp_tracker.tracker.proto.common import YandexAuth
 from mcp_tracker.tracker.proto.types.inputs import (
@@ -27,7 +28,13 @@ from mcp_tracker.tracker.proto.types.issues import (
     Worklog,
 )
 from mcp_tracker.tracker.proto.types.queues import Queue
-from tests.mcp.conftest import get_tool_result_content, safe_client_session
+from mcp_tracker.tracker.proto.types.users import User
+from tests.mcp.conftest import (
+    call_tool_over_http,
+    create_test_settings,
+    get_tool_result_content,
+    safe_client_session,
+)
 
 
 def _elicitation_callback(result: ElicitResult):
@@ -419,6 +426,192 @@ class TestIssueCreate:
 
         assert result.isError
         mock_issues_protocol.issue_create.assert_not_called()
+
+
+class TestIssueAuthorFromHeader:
+    HEADER = "X-Forwarded-Email"
+
+    def create_issue(
+        self,
+        app_context: AppContext,
+        *,
+        configured_header: str | None,
+        headers: dict[str, str],
+        fields: dict[str, Any] | None = None,
+    ) -> CallToolResult:
+        return call_tool_over_http(
+            app_context,
+            create_test_settings(user_header=configured_header),
+            "issue_create",
+            {"queue": "TEST", "summary": "Report", "fields": fields},
+            headers,
+        )
+
+    def test_user_from_header_becomes_the_author_next_to_other_fields(
+        self,
+        mock_app_context: AppContext,
+        mock_users_protocol: AsyncMock,
+        mock_issues_protocol: AsyncMock,
+        sample_issue: Issue,
+    ) -> None:
+        mock_users_protocol.user_get.return_value = User.model_construct(
+            uid=8000000000000042, login="jdoe@example.com"
+        )
+        mock_issues_protocol.issue_create.return_value = sample_issue
+
+        result = self.create_issue(
+            mock_app_context,
+            configured_header=self.HEADER,
+            headers={self.HEADER: "jdoe@example.com"},
+            fields={"storyPoints": 3},
+        )
+
+        assert not result.isError
+        mock_users_protocol.user_get.assert_awaited_once_with(
+            "jdoe@example.com", auth=YandexAuth()
+        )
+        assert mock_issues_protocol.issue_create.call_args.kwargs["fields"] == {
+            "storyPoints": 3,
+            "createdBy": {"id": "8000000000000042"},
+        }
+
+    @pytest.mark.parametrize("key", ["createdBy", "author"])
+    def test_explicit_author_wins_over_the_header(
+        self,
+        mock_app_context: AppContext,
+        mock_issues_protocol: AsyncMock,
+        sample_issue: Issue,
+        key: str,
+    ) -> None:
+        mock_issues_protocol.issue_create.return_value = sample_issue
+
+        result = self.create_issue(
+            mock_app_context,
+            configured_header=self.HEADER,
+            headers={self.HEADER: "jdoe@example.com"},
+            fields={key: {"id": "7"}},
+        )
+
+        assert not result.isError
+        assert mock_issues_protocol.issue_create.call_args.kwargs["fields"] == {
+            key: {"id": "7"}
+        }
+
+    @pytest.mark.parametrize(
+        ("configured_header", "headers"),
+        [
+            (None, {HEADER: "jdoe@example.com"}),
+            (HEADER, {}),
+            (HEADER, {HEADER: " "}),
+        ],
+        ids=["header-not-configured", "header-absent", "header-blank"],
+    )
+    def test_author_is_left_to_tracker_without_a_configured_and_filled_header(
+        self,
+        mock_app_context: AppContext,
+        mock_issues_protocol: AsyncMock,
+        sample_issue: Issue,
+        configured_header: str | None,
+        headers: dict[str, str],
+    ) -> None:
+        mock_issues_protocol.issue_create.return_value = sample_issue
+
+        result = self.create_issue(
+            mock_app_context, configured_header=configured_header, headers=headers
+        )
+
+        assert not result.isError
+        assert mock_issues_protocol.issue_create.call_args.kwargs["fields"] is None
+
+    def test_user_unknown_to_tracker_stops_the_creation(
+        self,
+        mock_app_context: AppContext,
+        mock_users_protocol: AsyncMock,
+        mock_issues_protocol: AsyncMock,
+    ) -> None:
+        mock_users_protocol.user_get.return_value = None
+
+        result = self.create_issue(
+            mock_app_context,
+            configured_header=self.HEADER,
+            headers={self.HEADER: "ghost@example.com"},
+        )
+
+        assert "ghost@example.com" in error_text(result)
+        mock_issues_protocol.issue_create.assert_not_awaited()
+
+
+class TestTransitionOnBehalfOfHeaderUser:
+    HEADER = "X-Forwarded-Email"
+    TRANSITION = (
+        "issue_execute_transition",
+        {"issue_id": "TEST-123", "transition_id": "start_progress"},
+    )
+    CLOSE = ("issue_close", {"issue_id": "TEST-123", "resolution_id": "fixed"})
+
+    @pytest.mark.parametrize("tool", [TRANSITION, CLOSE], ids=["transition", "close"])
+    def test_uid_of_the_user_from_the_header_reaches_the_client(
+        self,
+        mock_app_context: AppContext,
+        mock_users_protocol: AsyncMock,
+        mock_issues_protocol: AsyncMock,
+        sample_transitions: list[IssueTransition],
+        tool: tuple[str, dict[str, Any]],
+    ) -> None:
+        name, arguments = tool
+        mock_users_protocol.user_get.return_value = User.model_construct(
+            uid=8000000000000042, login="jdoe"
+        )
+        method = getattr(mock_issues_protocol, name)
+        method.return_value = sample_transitions
+
+        result = call_tool_over_http(
+            mock_app_context,
+            create_test_settings(user_header=self.HEADER),
+            name,
+            arguments,
+            {self.HEADER: "jdoe@example.com"},
+        )
+
+        assert not result.isError
+        assert method.call_args.kwargs["on_behalf_of"] == 8000000000000042
+
+    @pytest.mark.parametrize(
+        ("headers", "user"),
+        [
+            ({}, User.model_construct(uid=42, login="jdoe")),
+            (
+                {HEADER: "jdoe@example.com", "Authorization": "Bearer own-token"},
+                User.model_construct(uid=42, login="jdoe"),
+            ),
+            ({HEADER: "ghost@example.com"}, None),
+        ],
+        ids=["header-absent", "own-token", "unknown-user"],
+    )
+    def test_transition_runs_as_before_without_a_user_to_act_for(
+        self,
+        mock_app_context: AppContext,
+        mock_users_protocol: AsyncMock,
+        mock_issues_protocol: AsyncMock,
+        sample_transitions: list[IssueTransition],
+        headers: dict[str, str],
+        user: User | None,
+    ) -> None:
+        name, arguments = self.TRANSITION
+        mock_users_protocol.user_get.return_value = user
+        mock_issues_protocol.issue_execute_transition.return_value = sample_transitions
+
+        result = call_tool_over_http(
+            mock_app_context,
+            create_test_settings(user_header=self.HEADER),
+            name,
+            arguments,
+            headers,
+        )
+
+        assert not result.isError
+        method = mock_issues_protocol.issue_execute_transition
+        assert method.call_args.kwargs["on_behalf_of"] is None
 
 
 class TestIssueUpdate:

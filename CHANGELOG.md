@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Features
+
+- **`TRACKER_USER_HEADER`** — behind a trusted gateway, `issue_create` makes the user named in this request header the issue author instead of the token owner ([#62](https://github.com/aikts/yandex-tracker-mcp/pull/62))
+- **`issue_execute_transition`, `issue_close`** — when a workflow puts whoever moves the issue in the assignee or another user field, that is the user from `TRACKER_USER_HEADER` instead of the token owner ([#64](https://github.com/aikts/yandex-tracker-mcp/pull/64))
+
 ## [0.11.0] - 2026-12-04
 
 ### Features

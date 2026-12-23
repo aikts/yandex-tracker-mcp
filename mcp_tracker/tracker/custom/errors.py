@@ -251,6 +251,22 @@ class ChecklistBatchPartiallyAdded(YandexTrackerError):
         self.cause = cause
 
 
+class TransitionUsersNotReplaced(YandexTrackerError):
+    """Raised when a transition succeeds but may leave the token owner in user fields."""
+
+    def __init__(self, issue_id: str, uid: int, cause: Exception):
+        super().__init__(
+            f"'{issue_id}' was moved, but replacing the token owner with user {uid} in "
+            f"the fields the transition filled failed: {cause}. Do not repeat the "
+            f"transition. The assignee and other user fields may hold the token owner "
+            f"now, even if a cached issue_get says otherwise - set them with "
+            f"issue_update."
+        )
+        self.issue_id = issue_id
+        self.uid = uid
+        self.cause = cause
+
+
 class ChecklistItemEmptyUpdate(YandexTrackerError):
     """Raised for a checklist item update that would change nothing.
 

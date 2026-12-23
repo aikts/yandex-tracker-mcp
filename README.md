@@ -999,6 +999,21 @@ TRACKER_CLOUD_ORG_ID=your_cloud_org_id  # or TRACKER_ORG_ID
 
 This configuration enables authentication through [Yandex Cloud OIDC applications](https://yandex.cloud/ru/docs/organization/operations/applications/oidc-create), which is required for [federated accounts](https://yandex.cloud/ru/docs/organization/operations/manage-federations) in Yandex Cloud. Federated users authenticate through their organization's identity provider (IdP) and use this OAuth flow to access Yandex Tracker APIs.
 
+### Issue Author and User Fields Behind a Gateway
+
+With a static token or a service account, every issue created through a shared server gets the token owner as its author. If a trusted gateway already knows who is calling, let it pass the user's Tracker login or UID in a request header and name that header:
+
+```env
+TRACKER_USER_HEADER=X-Forwarded-Email
+```
+
+`issue_create` then looks the user up and makes them the author.
+
+- An author passed explicitly in `fields` wins over the header. Without the header the issue is created as before, and a user unknown to Tracker is an error.
+- The gateway must overwrite this header on every request: a client that can set it can create issues on behalf of anyone.
+
+A workflow can also put whoever moves an issue in its fields: the assignee, the QA engineer, a field of your own queue. Tracker may add them to the followers too. On a shared server all of these get the token owner. After `issue_execute_transition` and `issue_close`, the server replaces the token owner with the user from the header in every field the transition put them in. Fields passed in `fields`, and fields that held the token owner before the transition, stay as they are. A user unknown to Tracker does not stop the transition.
+
 ### Important Notes
 
 - The server checks authentication methods in the order listed above
@@ -1036,6 +1051,9 @@ TRACKER_API_TIMEOUT=10                    # Default: 10 - Per-request timeout in
 TRACKER_LIMIT_QUEUES=PROJ1,PROJ2,DEV      # Comma-separated queue keys - allow-list of accessible queues
 TRACKER_READ_ONLY_QUEUES=PROJ2            # Comma-separated queue keys - allowed for reads but reject writes (per-queue read-only)
 TRACKER_ENTITIES_ENABLED=true             # Default: false - Register project/portfolio/goal tools (NOT covered by the queue restrictions above)
+
+# Issue author and user fields behind a gateway (optional)
+TRACKER_USER_HEADER=X-Forwarded-Email  # Default: unset - Request header with the caller's Tracker login or UID
 
 # Attachments
 # TRACKER_ATTACHMENTS_DIR=/path/to/attachments  # Shared directory for local file tools

@@ -46,6 +46,7 @@ from mcp_tracker.tracker.custom.errors import (
     QueueNotFound,
     TrackerAPIError,
     TrackerAPITimeout,
+    TransitionUsersNotReplaced,
     YandexTrackerError,
 )
 from mcp_tracker.tracker.custom.issue_attachment_paths import (
@@ -199,6 +200,14 @@ def _ref_body(value: BaseModel | str | int) -> Any:
     if isinstance(value, BaseModel):
         return value.model_dump(exclude_none=True)
     return value
+
+
+def _reference_ids(value: Any) -> set[str]:
+    """Collect the ids from a changelog value: one reference, a list of them, or none."""
+    values = value if isinstance(value, list) else [value]
+    return {
+        str(item["id"]) for item in values if isinstance(item, dict) and "id" in item
+    }
 
 
 def _tracker_datetime(value: datetime.datetime) -> str:
@@ -1709,6 +1718,7 @@ class TrackerClient(
         *,
         comment: str | None = None,
         fields: dict[str, str | int | list[str]] | None = None,
+        on_behalf_of: int | None = None,
         auth: YandexAuth | None = None,
     ) -> list[IssueTransition]:
         body: dict[str, Any] = {}
@@ -1717,7 +1727,7 @@ class TrackerClient(
         if fields is not None:
             body.update(fields)
 
-        return IssueTransitionList.model_validate_json(
+        transitions = IssueTransitionList.model_validate_json(
             await self._read(
                 "POST",
                 f"v3/issues/{issue_id}/transitions/{transition_id}/_execute",
@@ -1726,6 +1736,64 @@ class TrackerClient(
                 not_found=IssueNotFound(issue_id),
             )
         ).root
+        if on_behalf_of is not None:
+            try:
+                await self._replace_token_owner(
+                    issue_id, on_behalf_of, given=fields or {}, auth=auth
+                )
+            except Exception as exc:
+                raise TransitionUsersNotReplaced(issue_id, on_behalf_of, exc) from exc
+        return transitions
+
+    async def _replace_token_owner(
+        self,
+        issue_id: str,
+        uid: int,
+        *,
+        given: Mapping[str, Any],
+        auth: YandexAuth | None,
+    ) -> None:
+        """Give the user fields a transition filled with the token owner to `uid`.
+
+        The changelog names every field the transition set, whatever the queue's
+        workflow is. A field that no longer holds the token owner, because of a
+        trigger for instance, and a field passed in `given` are left alone.
+        """
+        user, body = await asyncio.gather(
+            self.user_get_current(auth=auth),
+            self._read(
+                "GET",
+                f"v3/issues/{issue_id}/changelog",
+                auth=auth,
+                params={"sort": "desc"},
+                not_found=IssueNotFound(issue_id),
+            ),
+        )
+        if user.uid == uid:
+            return
+        owner = str(user.uid)
+        latest: dict[str, Any] = {}
+        for entry in ChangelogList.model_validate_json(body).root:
+            changes = {
+                c.field.id: c for c in entry.fields or [] if c.field and c.field.id
+            }
+            latest = {**{key: c.to for key, c in changes.items()}, **latest}
+            moved_by = entry.updated_by if entry.type == "IssueWorkflow" else None
+            if moved_by and moved_by.id == owner:
+                break
+        else:
+            return
+        replacements = {
+            field_id: {"add": [uid], "remove": [user.uid]}
+            if isinstance(latest[field_id], list)
+            else uid
+            for field_id, change in changes.items()
+            if field_id not in given
+            and owner in _reference_ids(latest[field_id])
+            and owner not in _reference_ids(change.from_)
+        }
+        if replacements:
+            await self.issue_update(issue_id, fields=replacements, auth=auth)
 
     async def issue_close(
         self,
@@ -1734,6 +1802,7 @@ class TrackerClient(
         *,
         comment: str | None = None,
         fields: dict[str, str | int | list[str]] | None = None,
+        on_behalf_of: int | None = None,
         auth: YandexAuth | None = None,
     ) -> list[IssueTransition]:
         # Fetch transitions and statuses in parallel
@@ -1776,6 +1845,7 @@ class TrackerClient(
             done_transition.id,
             comment=comment,
             fields=fields,
+            on_behalf_of=on_behalf_of,
             auth=auth,
         )
 
