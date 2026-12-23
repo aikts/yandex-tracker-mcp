@@ -521,6 +521,7 @@ def make_cached_protocols(
             *,
             comment: str | None = None,
             fields: dict[str, str | int | list[str]] | None = None,
+            on_behalf_of: int | None = None,
             auth: YandexAuth | None = None,
         ) -> list[IssueTransition]:
             return await self._original.issue_execute_transition(
@@ -528,6 +529,7 @@ def make_cached_protocols(
                 transition_id,
                 comment=comment,
                 fields=fields,
+                on_behalf_of=on_behalf_of,
                 auth=auth,
             )
 
@@ -538,6 +540,7 @@ def make_cached_protocols(
             *,
             comment: str | None = None,
             fields: dict[str, str | int | list[str]] | None = None,
+            on_behalf_of: int | None = None,
             auth: YandexAuth | None = None,
         ) -> list[IssueTransition]:
             return await self._original.issue_close(
@@ -545,6 +548,7 @@ def make_cached_protocols(
                 resolution_id,
                 comment=comment,
                 fields=fields,
+                on_behalf_of=on_behalf_of,
                 auth=auth,
             )
 

@@ -46,6 +46,7 @@ from mcp_tracker.mcp.tools._attachment_file import (
     open_attachment,
     save_attachment,
 )
+from mcp_tracker.mcp.tools._caller import caller_from_header, caller_uid
 from mcp_tracker.mcp.utils import get_yandex_auth
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.custom.issue_attachment_paths import (
@@ -127,18 +128,15 @@ async def _with_author_from_header(
     auth: YandexAuth,
 ) -> dict[str, Any] | None:
     given = fields or {}
-    request = ctx.request_context.request
-    header = settings.tracker_user_header
-    if not header or request is None or given.keys() & {"createdBy", "author"}:
-        return fields
-    author = request.headers.get(header, "").strip()
-    if not author:
+    author = caller_from_header(settings, ctx)
+    if author is None or given.keys() & {"createdBy", "author"}:
         return fields
     user = await ctx.request_context.lifespan_context.users.user_get(author, auth=auth)
     if user is None:
         raise TrackerError(
-            f"User `{author}` from the `{header}` header is not found in Tracker, so "
-            "the issue was not created. Pass `createdBy` in `fields` to name the author."
+            f"User `{author}` from the `{settings.tracker_user_header}` header is not found "
+            "in Tracker, so the issue was not created. Pass `createdBy` in `fields` to "
+            "name the author."
         )
     return {**given, "createdBy": {"id": str(user.uid)}}
 
@@ -183,6 +181,7 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
                 transition_id,
                 comment=comment,
                 fields=fields,
+                on_behalf_of=await caller_uid(settings, ctx),
                 auth=get_yandex_auth(ctx),
             )
         )
@@ -226,6 +225,7 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             resolution_id,
             comment=comment,
             fields=fields,
+            on_behalf_of=await caller_uid(settings, ctx),
             auth=get_yandex_auth(ctx),
         )
 

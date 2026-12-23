@@ -435,6 +435,7 @@ class TestCachingIssuesProtocol:
             "close",
             comment="Closing issue",
             fields={"resolution": "fixed"},
+            on_behalf_of=42,
             auth=yandex_auth,
         )
 
@@ -443,6 +444,7 @@ class TestCachingIssuesProtocol:
             "close",
             comment="Closing issue",
             fields={"resolution": "fixed"},
+            on_behalf_of=42,
             auth=yandex_auth,
         )
         assert result == mock_original.issue_execute_transition.return_value
@@ -459,6 +461,7 @@ class TestCachingIssuesProtocol:
             "close",
             comment=None,
             fields=None,
+            on_behalf_of=None,
             auth=None,
         )
         assert result == mock_original.issue_execute_transition.return_value
@@ -474,6 +477,7 @@ class TestCachingIssuesProtocol:
             "fixed",
             comment="Done",
             fields={"version": "1.0"},
+            on_behalf_of=42,
             auth=yandex_auth,
         )
 
@@ -482,6 +486,7 @@ class TestCachingIssuesProtocol:
             "fixed",
             comment="Done",
             fields={"version": "1.0"},
+            on_behalf_of=42,
             auth=yandex_auth,
         )
         assert result == mock_original.issue_close.return_value
@@ -496,6 +501,7 @@ class TestCachingIssuesProtocol:
             "fixed",
             comment=None,
             fields=None,
+            on_behalf_of=None,
             auth=None,
         )
         assert result == mock_original.issue_close.return_value

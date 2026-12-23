@@ -233,6 +233,7 @@ class IssueProtocol(Protocol):
         *,
         comment: str | None = None,
         fields: dict[str, str | int | list[str]] | None = None,
+        on_behalf_of: int | None = None,
         auth: YandexAuth | None = None,
     ) -> list[IssueTransition]: ...
 
@@ -243,6 +244,7 @@ class IssueProtocol(Protocol):
         *,
         comment: str | None = None,
         fields: dict[str, str | int | list[str]] | None = None,
+        on_behalf_of: int | None = None,
         auth: YandexAuth | None = None,
     ) -> list[IssueTransition]: ...
 
