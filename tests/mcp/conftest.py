@@ -87,6 +87,7 @@ def create_test_settings(
     attachment_upload_enabled: bool = True,
     attachment_download_enabled: bool = True,
     attachments_dir: Path | None = None,
+    user_header: str | None = None,
 ) -> Settings:
     """Create Settings for testing with minimal required configuration.
 
@@ -105,6 +106,7 @@ def create_test_settings(
         tracker_read_only=read_only,
         tracker_read_only_queues=Settings.decode_queue_keys(read_only_queues),
         tracker_entities_enabled=entities_enabled,
+        tracker_user_header=user_header,
         tracker_attachment_upload_enabled=attachment_upload_enabled,
         tracker_attachment_download_enabled=attachment_download_enabled,
         tracker_attachments_dir=attachments_dir or Path.cwd().resolve(),

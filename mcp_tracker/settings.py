@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     # Project/portfolio/goal tools are opt-in: they add a large tool manifest and
     # are not subject to the queue restrictions (an entity has no single queue).
     tracker_entities_enabled: bool = False
+    tracker_user_header: str | None = None
 
     # Attachments
     tracker_attachments_dir: Path | None = Field(default=None, repr=False, exclude=True)
