@@ -194,6 +194,7 @@ Optional:
 - `TRACKER_READ_ONLY`: When `true`, disables all write tools (the `*_write.py` modules)
 - `TRACKER_READ_ONLY_QUEUES`: Per-queue read-only allow-list. Write tools stay registered, but mutating calls targeting a listed queue are rejected via `check_*_access(..., write=True)` in `_access.py`; reads still work.
 - `TRACKER_ENTITIES_ENABLED`: When `true`, registers the project/portfolio/goal tools (`project*.py`, `portfolio*.py`, `goal*.py`). Default `false`: they add a large tool manifest and are not covered by the queue restrictions above, since an entity isn't mappable to a single queue.
+- `TRACKER_USER_HEADER`: Name of the request header in which a trusted gateway passes the caller's Tracker login or UID. `issue_create` looks the user up and sends their UID as `createdBy`, unless `fields` already names an author. Unset by default, so the header is ignored.
 - `TRACKER_API_TIMEOUT`: Per-request budget in seconds (default `10`), covering the whole request including the body.
 - `TRACKER_ATTACHMENTS_DIR`: Existing absolute directory required for local attachment tools.
 - `TRACKER_ATTACHMENT_UPLOAD_ENABLED`: Default `false`. Set it to `true` to enable local uploads for issues and comments on a writable server with `TRANSPORT=stdio`.

@@ -51,6 +51,7 @@ from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.custom.issue_attachment_paths import (
     validate_attachment_issue_key,
 )
+from mcp_tracker.tracker.proto.common import YandexAuth
 from mcp_tracker.tracker.proto.types.inputs import (
     IssuePriorityRef,
     IssueTypeRef,
@@ -117,6 +118,29 @@ def _build_move_options_schema(
 def _check_attachment_write_access(settings: Settings, issue_id: str) -> None:
     validate_attachment_issue_key(issue_id)
     check_issue_access(settings, issue_id, write=True)
+
+
+async def _with_author_from_header(
+    settings: Settings,
+    ctx: Context[Any, AppContext],
+    fields: dict[str, Any] | None,
+    auth: YandexAuth,
+) -> dict[str, Any] | None:
+    given = fields or {}
+    request = ctx.request_context.request
+    header = settings.tracker_user_header
+    if not header or request is None or given.keys() & {"createdBy", "author"}:
+        return fields
+    author = request.headers.get(header, "").strip()
+    if not author:
+        return fields
+    user = await ctx.request_context.lifespan_context.users.user_get(author, auth=auth)
+    if user is None:
+        raise TrackerError(
+            f"User `{author}` from the `{header}` header is not found in Tracker, so "
+            "the issue was not created. Pass `createdBy` in `fields` to name the author."
+        )
+    return {**given, "createdBy": {"id": str(user.uid)}}
 
 
 def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
@@ -272,6 +296,7 @@ def register_issue_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
             fields = fields.copy() if fields is not None else None
             reference = fields.pop("queue", queue) if fields is not None else queue
             queue = await checked_create_queue(settings, reference, app.queues, auth)
+        fields = await _with_author_from_header(settings, ctx, fields, auth)
         return await app.issues.issue_create(
             queue=queue,
             summary=summary,
