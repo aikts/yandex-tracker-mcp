@@ -41,13 +41,14 @@ from mcp_tracker.mcp.params import (
     ProjectPortfolioStatusParam,
     TemporaryAttachmentIDs,
 )
+from mcp_tracker.mcp.tools._caller import sign_comment
 from mcp_tracker.mcp.utils import get_yandex_auth
 from mcp_tracker.settings import Settings
 from mcp_tracker.tracker.proto.types.entities import ProjectEntity
 from mcp_tracker.tracker.proto.types.issues import IssueComment
 
 
-def register_project_write_tools(_settings: Settings, mcp: FastMCP[Any]) -> None:
+def register_project_write_tools(settings: Settings, mcp: FastMCP[Any]) -> None:
     """Register project write tools (not registered in read-only mode)."""
 
     @mcp.tool(
@@ -130,7 +131,7 @@ def register_project_write_tools(_settings: Settings, mcp: FastMCP[Any]) -> None
             entity_status=entity_status,
             parent_entity=parent_entity,
             team_access=team_access,
-            comment=comment,
+            comment=comment and await sign_comment(settings, ctx, comment),
             version=version,
             links=links,
             fields=[f.value for f in fields] if fields is not None else None,
@@ -171,7 +172,7 @@ def register_project_write_tools(_settings: Settings, mcp: FastMCP[Any]) -> None
     ) -> IssueComment:
         return await ctx.request_context.lifespan_context.entities.project_add_comment(
             entity_id,
-            text=text,
+            text=await sign_comment(settings, ctx, text),
             attachment_ids=attachment_ids,
             summonees=summonees,
             maillist_summonees=maillist_summonees,
@@ -197,7 +198,7 @@ def register_project_write_tools(_settings: Settings, mcp: FastMCP[Any]) -> None
             await ctx.request_context.lifespan_context.entities.project_update_comment(
                 entity_id,
                 comment_id,
-                text=text,
+                text=await sign_comment(settings, ctx, text),
                 attachment_ids=attachment_ids,
                 summonees=summonees,
                 maillist_summonees=maillist_summonees,

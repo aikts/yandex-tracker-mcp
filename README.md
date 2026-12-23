@@ -999,7 +999,7 @@ TRACKER_CLOUD_ORG_ID=your_cloud_org_id  # or TRACKER_ORG_ID
 
 This configuration enables authentication through [Yandex Cloud OIDC applications](https://yandex.cloud/ru/docs/organization/operations/applications/oidc-create), which is required for [federated accounts](https://yandex.cloud/ru/docs/organization/operations/manage-federations) in Yandex Cloud. Federated users authenticate through their organization's identity provider (IdP) and use this OAuth flow to access Yandex Tracker APIs.
 
-### Issue Author Behind a Gateway
+### Issue and Comment Authors Behind a Gateway
 
 With a static token or a service account, every issue created through a shared server gets the token owner as its author. If a trusted gateway already knows who is calling, let it pass the user's Tracker login or UID in a request header and name that header:
 
@@ -1011,6 +1011,14 @@ TRACKER_USER_HEADER=X-Forwarded-Email
 
 - An author passed explicitly in `fields` wins over the header. Without the header the issue is created as before, and a user unknown to Tracker is an error.
 - The gateway must overwrite this header on every request: a client that can set it can create issues on behalf of anyone.
+
+The Tracker API takes no author for a new comment, so comments always belong to the token owner. To show who wrote them, turn on the signature as well:
+
+```env
+TRACKER_COMMENT_SIGNATURE_ENABLED=true
+```
+
+Every comment added or edited on an issue, project, portfolio or goal then starts with the user's name, for example `**Jane Doe:**`. A request with the user's own token (OAuth or the `Authorization` header) is not signed: Tracker already shows its author. Without the header the text stays as written, and a user unknown to Tracker is signed with the value of the header.
 
 ### Important Notes
 
@@ -1050,8 +1058,9 @@ TRACKER_LIMIT_QUEUES=PROJ1,PROJ2,DEV      # Comma-separated queue keys - allow-l
 TRACKER_READ_ONLY_QUEUES=PROJ2            # Comma-separated queue keys - allowed for reads but reject writes (per-queue read-only)
 TRACKER_ENTITIES_ENABLED=true             # Default: false - Register project/portfolio/goal tools (NOT covered by the queue restrictions above)
 
-# Issue author behind a gateway (optional)
+# Issue and comment authors behind a gateway (optional)
 TRACKER_USER_HEADER=X-Forwarded-Email  # Default: unset - Request header with the caller's Tracker login or UID
+TRACKER_COMMENT_SIGNATURE_ENABLED=true  # Default: false - Start comments with the caller's name (requires TRACKER_USER_HEADER)
 
 # Attachments
 # TRACKER_ATTACHMENTS_DIR=/path/to/attachments  # Shared directory for local file tools

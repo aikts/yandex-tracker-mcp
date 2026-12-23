@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     # are not subject to the queue restrictions (an entity has no single queue).
     tracker_entities_enabled: bool = False
     tracker_user_header: str | None = None
+    tracker_comment_signature_enabled: bool = False
 
     # Attachments
     tracker_attachments_dir: Path | None = Field(default=None, repr=False, exclude=True)
@@ -117,6 +118,10 @@ class Settings(BaseSettings):
         if local_files and bool(self.tracker_org_id) == bool(self.tracker_cloud_org_id):
             raise ValueError(
                 "Local attachment tools require exactly one of TRACKER_ORG_ID and TRACKER_CLOUD_ORG_ID."
+            )
+        if self.tracker_comment_signature_enabled and not self.tracker_user_header:
+            raise ValueError(
+                "TRACKER_COMMENT_SIGNATURE_ENABLED requires TRACKER_USER_HEADER."
             )
 
         return self
